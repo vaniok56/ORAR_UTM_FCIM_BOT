@@ -47,7 +47,7 @@ class ClockEmojiTests(unittest.TestCase):
 
 
 class ClockLocaleTests(unittest.TestCase):
-    """The clock face sits in front of the label, so every locale needs it."""
+    """The clock face sits in front of the hours label, not the pair line."""
 
     def test_every_locale_puts_the_clock_before_the_time_label(self):
         import json
@@ -58,10 +58,9 @@ class ClockLocaleTests(unittest.TestCase):
         for path in locales:
             with self.subTest(locale=path.name):
                 data = json.loads(path.read_text(encoding="utf-8"))
-                for key in ("hour_label", "pair_format"):
-                    self.assertIn("{clock}", data[key], f"{path.name}:{key} lacks {{clock}}")
+                self.assertIn("{clock}", data["hour_label"], f"{path.name}:hour_label lacks {{clock}}")
+                self.assertNotIn("{clock}", data["pair_format"])
                 label = data["hour_label"].format(clock=clock_face("8.00-9.30") + " ", time="8.00-9.30")
                 self.assertTrue(label.startswith("🕗 "), label)
-                block = data["pair_format"].format(index=1, course="X", time="8.00-9.30",
-                                                   clock=clock_face("8.00-9.30") + " ")
-                self.assertIn("\n🕗 ", block)
+                block = data["pair_format"].format(index=1, course="X", time="8:00–9:30")
+                self.assertEqual(block, "\n#1 · 8:00–9:30\nX\n")

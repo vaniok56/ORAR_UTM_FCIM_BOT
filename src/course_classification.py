@@ -247,7 +247,8 @@ def classify(raw):
     return mark_review_teacher_candidates(result, lines)
 
 
-def format_course(raw, classifications, subgroup=None, is_even=None, *, emoji=True):
+def format_course(raw, classifications, subgroup=None, is_even=None, *, emoji=True,
+                  subject_bold=False):
     if not emoji:
         return escape(str(raw))
     item = classifications.get(str(raw))
@@ -274,14 +275,15 @@ def format_course(raw, classifications, subgroup=None, is_even=None, *, emoji=Tr
         lab_label = marker.group(1) if marker else "Lab."
         if entry.get("lab") == "0.5":
             lines.append(f"{half_glyph(entry_index)} {lab_label} 0.5 gr.")
-        elif entry.get("lab"):
-            lines.append("🌕 " + lab_label + " " + escape(entry["subject"]))
         # Lab markers stay unchanged; only explicit lecture prefixes use a mic.
         lecture = not entry.get("lab") and re.match(r"(?i)^(?:[12]\)\s*)?c\.(?:\s|$)", entry["subject"])
-        if entry.get("lab") != "whole":
-            lines.append(("🎙️ " if lecture else "📖 ") + escape(entry["subject"]))
-        lines += ["🧑‍🏫 " + escape(name) for name in entry["teachers"]]
+        if entry.get("lab") == "whole":
+            subject_line = "🌕 " + lab_label + " " + escape(entry["subject"])
+        else:
+            subject_line = ("🎙️ " if lecture else "📖 ") + escape(entry["subject"])
+        lines.append(f"<b>{subject_line}</b>" if subject_bold else subject_line)
         lines += ["🏫 " + escape(room) for room in entry["rooms"]]
+        lines += ["🧑‍🏫 " + escape(name) for name in entry["teachers"]]
         return "\n".join(lines)
 
     return "\n\n".join(render(entry, index)

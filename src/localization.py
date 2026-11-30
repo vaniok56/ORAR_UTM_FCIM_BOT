@@ -13,11 +13,18 @@ DEFAULT_LANG = "ro"
 # Global locale storage: { "ro": { "key": "value", ... }, ... }
 _locales: dict[str, dict[str, str]] = {}
 
-# Weekday names per language
+# Weekday names per language, for display only. Workbook lookup keeps the
+# legacy spellings in functions.week_days.
 _week_days = {
-    "ro": {0: "Luni", 1: "Marţi", 2: "Miercuri", 3: "Joi", 4: "Vineri", 5: "Sâmbătă", 6: "Duminica"},
+    "ro": {0: "Luni", 1: "Marți", 2: "Miercuri", 3: "Joi", 4: "Vineri", 5: "Sâmbătă", 6: "Duminică"},
     "ru": {0: "Понедельник", 1: "Вторник", 2: "Среда", 3: "Четверг", 4: "Пятница", 5: "Суббота", 6: "Воскресенье"},
     "en": {0: "Monday", 1: "Tuesday", 2: "Wednesday", 3: "Thursday", 4: "Friday", 5: "Saturday", 6: "Sunday"},
+}
+
+_week_days_short = {
+    "ro": {0: "Lu", 1: "Ma", 2: "Mi", 3: "Jo", 4: "Vi", 5: "Sâ", 6: "Du"},
+    "ru": {0: "Пн", 1: "Вт", 2: "Ср", 3: "Чт", 4: "Пт", 5: "Сб", 6: "Вс"},
+    "en": {0: "Mo", 1: "Tu", 2: "We", 3: "Th", 4: "Fr", 5: "Sa", 6: "Su"},
 }
 
 
@@ -61,6 +68,10 @@ def get_text(lang: str, key: str, **kwargs) -> str:
 
 def get_week_days(lang: str) -> dict:
     return _week_days.get(lang, _week_days[DEFAULT_LANG])
+
+
+def get_week_days_short(lang: str) -> dict:
+    return _week_days_short.get(lang, _week_days_short[DEFAULT_LANG])
 
 
 def get_user_lang(sender_id: str) -> str:

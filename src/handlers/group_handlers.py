@@ -179,7 +179,7 @@ def register_group_handlers(client, years, specialties, group_list):
             text = get_text(lang, "group_selected", group=cur_group)
             await event.answer(get_text(lang, "group_group_selected"))
 
-            buttons_kb = button_grid(build_bot_kb(lang), 2)
+            buttons_kb = build_bot_kb(lang)
 
             await client.edit_message(SENDER, event.message_id, text, parse_mode="HTML")
             await client.send_message(SENDER, get_text(lang, "group_selecting_subgroup"), parse_mode="HTML", buttons=buttons_kb)

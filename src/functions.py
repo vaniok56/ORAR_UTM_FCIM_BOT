@@ -3,6 +3,7 @@ import openpyxl # excel read library
 import datetime
 import pytz
 import requests
+from html import escape
 from telethon import Button, types
 import handlers.db as db
 import re
@@ -133,7 +134,6 @@ cur_group = "TI-241" #initialise current group
 day_row_start_cache = {}  #cache for row start by day name and schedule
 daily_schedule_cache = {}  #cache for daily schedules
 cell_value_cache = {}  #cache for cell values
-weekly_schedule_cache = {} #cache for weekly schedules
 next_course_cache = {} #cache for next course
 orele_cache = {} #cache for hours
 schedule_groups_cache = {} #cache for schedule and groups
@@ -153,7 +153,7 @@ def send_logs(message, type):
         logging.info(message)
 
 # Moved down because of circular import with localization.py
-from localization import get_text, get_week_days, DEFAULT_LANG, SUPPORTED_LANGS
+from localization import get_text, get_week_days, get_week_days_short, DEFAULT_LANG
 
 #open the excel files
 for i in range(1, 5):
@@ -258,18 +258,12 @@ def getMergedCellVal(sheet, cell):
 def simu_button():
     return types.KeyboardButton("SIMU📚", types.ButtonTypeSimpleWebView("https://simu.utm.md/students/"))
 
-SCHEDULE_BUTTON_KEYS = ('btn_today', 'btn_tomorrow', 'btn_current_week', 'btn_next_week')
-
 def build_bot_kb(lang):
-    return [Button.text(get_text(lang, key), resize=True) for key in SCHEDULE_BUTTON_KEYS] + [
+    return [[
+        Button.text(get_text(lang, "btn_orar"), resize=True),
         simu_button(),
         types.KeyboardButton(get_text(lang, 'btn_web'), types.ButtonTypeSimpleWebView("https://fcim.utm.md/procesul-de-studii/orar")),
-    ]
-
-def schedule_reply_buttons(text, lang):
-    if any(text == get_text(code, key) for code in SUPPORTED_LANGS for key in SCHEDULE_BUTTON_KEYS):
-        return button_grid(build_bot_kb(lang), 2)
-    return None
+    ]]
 
 def button_grid(buttons, butoane_rand):
     grid = []
@@ -312,9 +306,8 @@ def get_daily_courses(schedule, is_even, col_gr, week_day, subgrupa):
 
     day_sch = []
     seen = set() 
-    # Use Romanian weekday names for sheet lookup (sheets are always in Romanian)
-    ro_week_days = get_week_days("ro")
-    day_name = ro_week_days[week_day]
+    # Workbook sheets always use the legacy Romanian spellings.
+    day_name = week_days[week_day]
     
     #find row start in cache
     schedule_day_key = (id(schedule), day_name, is_even)
@@ -364,12 +357,16 @@ def get_daily_courses(schedule, is_even, col_gr, week_day, subgrupa):
     return courses
 
 
+def display_time(slot):
+    return str(slot).replace(".", ":").replace("-", "–")
+
+
 def format_pair(index, course, classified, subgrupa, is_even, lang=DEFAULT_LANG, now_pair=None, *, emoji=True):
     return get_text(
         lang, "pair_format", index=pair_index_label(index, now_pair if emoji else None),
-        course=format_course(course, classified, subgrupa, is_even, emoji=emoji),
-        time=hours[index - 1][0].replace('.', ':'),
-        clock=(clock_face(hours[index - 1][0]) + " ") if emoji else "",
+        course=format_course(course, classified, subgrupa, is_even, emoji=emoji,
+                             subject_bold=True),
+        time=display_time(hours[index - 1][0]),
     )
 
 
@@ -402,7 +399,7 @@ def format_hours(lang=DEFAULT_LANG, *, emoji=True):
 
 
 def print_daily(schedule, is_even, col_gr, week_day, subgrupa, lang=DEFAULT_LANG, now_pair=None, *, emoji=True):
-    # now_pair in the key keeps /today's hourglass out of the cached weekly text.
+    # now_pair in the key keeps the hourglass out of cached text for other views.
     cache_key = (id(schedule), is_even, col_gr, week_day, subgrupa, lang, now_pair, emoji)
     if cache_key in daily_schedule_cache:
         return daily_schedule_cache[cache_key]
@@ -434,26 +431,108 @@ def print_next_course(week_day, cur_group, is_even, course_index, subgrupa, lang
     next_course_cache[cache_key] = ""
     return ""
 
-#get weekly schedule
-def print_sapt(is_even, cur_group, subgrupa, lang=DEFAULT_LANG, *, study_year=None, emoji=True):
+def group_has_courses(cur_group, subgrupa, study_year=None):
+    """True when the group has at least one course in either parity."""
     schedule, groups = get_schedule_and_groups(cur_group, study_year)
-    cache_key = (id(schedule), cur_group, is_even, subgrupa, lang, emoji)
-    if cache_key in weekly_schedule_cache:
-        return weekly_schedule_cache[cache_key]
-    if cur_group not in groups:
-        return ""
-    col_gr = groups.index(cur_group) + 3 #column with the selected group
+    col_gr = groups.index(cur_group) + schedule_column_start
+    return any(
+        get_daily_courses(schedule, parity, col_gr, day, subgrupa)
+        for parity in (0, 1)
+        for day in range(6)
+    )
 
-    lang_week_days = get_week_days(lang)
-    week_sch = ""
-    for j in range(1, 7):
-        daily = print_daily(schedule, is_even, col_gr, j-1, subgrupa, lang, emoji=emoji)
-        #do not print an empty weekday
-        if str(daily) == "":
-            continue
-        week_sch += "\n\n&emsp;&emsp;&emsp;&emsp;<b>" + lang_week_days[j-1] + ":</b>" + "\n" + daily
-    weekly_schedule_cache[cache_key] = week_sch
-    return week_sch
+
+def date_has_courses(target_date, cur_group, subgrupa, study_year=None):
+    parity = target_date.isocalendar().week % 2
+    schedule, groups = get_schedule_and_groups(cur_group, study_year)
+    col_gr = groups.index(cur_group) + schedule_column_start
+    return bool(get_daily_courses(
+        schedule, parity, col_gr, target_date.weekday(), subgrupa
+    ))
+
+
+def next_course_date(start_date, end_date, cur_group, subgrupa, study_year=None):
+    """Scan from start_date through end_date, inclusive."""
+    current = start_date
+    while current <= end_date:
+        if current.weekday() != 6 and date_has_courses(
+            current, cur_group, subgrupa, study_year
+        ):
+            return current
+        current += datetime.timedelta(days=1)
+    return None
+
+
+def week_view_days(target_date, cur_group, subgrupa, study_year=None):
+    parity = target_date.isocalendar().week % 2
+    schedule, groups = get_schedule_and_groups(cur_group, study_year)
+    col_gr = groups.index(cur_group) + schedule_column_start
+    days = [0, 1, 2, 3, 4]
+    if get_daily_courses(schedule, parity, col_gr, 5, subgrupa):
+        days.append(5)
+    return days
+
+
+def last_course_end(target_date, cur_group, subgrupa, study_year=None):
+    parity = target_date.isocalendar().week % 2
+    schedule, groups = get_schedule_and_groups(cur_group, study_year)
+    col_gr = groups.index(cur_group) + schedule_column_start
+    courses = get_daily_courses(
+        schedule, parity, col_gr, target_date.weekday(), subgrupa
+    )
+    if not courses:
+        return None
+    last_index = courses[-1][0]
+    end_text = hours[last_index - 1][0].split("-")[-1].strip()
+    hour, minute = (int(part) for part in end_text.replace(".", ":").split(":"))
+    return datetime.time(hour, minute)
+
+
+def week_view_text(target_date, week_offset, cur_group, subgrupa, lang,
+                   now_pair=None, *, study_year=None, emoji=True):
+    parity = target_date.isocalendar().week % 2
+    week_key = ("schedule_current_week"
+                if week_offset == 0
+                else "schedule_next_week")
+    day_name = get_week_days(lang)[target_date.weekday()]
+    daily = print_day(
+        target_date.weekday(), cur_group, parity, subgrupa, lang, now_pair,
+        study_year=study_year, emoji=emoji,
+    )
+    text = (f"<b>{escape(cur_group)}</b> · " + get_text(lang, week_key) +
+            "\n\n<b>" + day_name + ", " + target_date.strftime("%d.%m") + "</b>\n")
+    if daily:
+        return text + daily
+    return text + "\n" + get_text(lang, "schedule_no_pairs")
+
+
+def week_view_keyboard(lang, week_offset, days, selected_day, today):
+    monday = today - datetime.timedelta(days=today.weekday())
+    labels = get_week_days_short(lang)
+    day_row = []
+    for day in days:
+        date = monday + datetime.timedelta(days=7 * week_offset + day)
+        label = labels[day]
+        if day == selected_day:
+            label = f"{label} ✓"
+        if date == today:
+            label = f"• {label}"
+        day_row.append(
+            Button.inline(label, data=f"wv:{week_offset}:{day}".encode())
+        )
+    current_label = get_text(lang, "week_tab_current")
+    next_label = get_text(lang, "week_tab_next")
+    week_row = [
+        Button.inline(
+            f"{current_label} ✓" if week_offset == 0 else current_label,
+            data=f"wv:0:{selected_day}".encode(),
+        ),
+        Button.inline(
+            f"{next_label} ✓" if week_offset == 1 else next_label,
+            data=f"wv:1:{selected_day}".encode(),
+        ),
+    ]
+    return [day_row, week_row]
 
 def get_next_course_time(now=None, after=None):
     now = now or datetime.datetime.now(moldova_tz)
@@ -672,7 +751,7 @@ def load_schedule_file(file_path):
 
 def clear_schedule_caches():
     for cache in (day_row_start_cache, daily_schedule_cache, cell_value_cache,
-                  weekly_schedule_cache, next_course_cache, orele_cache,
+                  next_course_cache, orele_cache,
                   schedule_groups_cache, daily_courses_cache, merged_cell_ranges):
         cache.clear()
 

@@ -288,7 +288,7 @@ class CourseClassificationTests(unittest.TestCase):
                 rendered = format_course(raw, {raw: item})
                 self.assertNotIn("Verify teacher name", rendered)
                 self.assertEqual(rendered, "\n".join(
-                    [f"📖 {subject}"] + [f"🧑‍🏫 {name}" for name in teachers] + [f"🏫 {room}"]))
+                    [f"📖 {subject}"] + [f"🏫 {room}"] + [f"🧑‍🏫 {name}" for name in teachers]))
                 with tempfile.TemporaryDirectory() as directory:
                     xlsx = Path(directory) / "orar.xlsx"
                     xlsx.write_bytes(b"test schedule")

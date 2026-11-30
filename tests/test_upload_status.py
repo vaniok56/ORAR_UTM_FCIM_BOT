@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import logging
 import os
 import shutil
@@ -184,7 +185,7 @@ class PublicationStateTests(unittest.IsolatedAsyncioTestCase):
             self.runtime.activate_schedule(sheet, ["TI-261"], year)
         for year in (2, 3, 2):
             for text in (self.runtime.print_day(0, "TI-261", 0, 0, study_year=year),
-                         self.runtime.print_sapt(0, "TI-261", 0, study_year=year),
+                         self.runtime.week_view_text(datetime.date(2026, 11, 30), 0, "TI-261", 0, "ro", study_year=year),
                          self.runtime.print_next_course(0, "TI-261", 0, 1, 0, study_year=year)):
                 self.assertIn(f"Year{year}", text)
                 self.assertNotIn(f"Year{5-year}", text)
