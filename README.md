@@ -26,13 +26,11 @@ for the latest changes and [RUN.md](RUN.md) for installation and upgrades.
 
 Use these buttons to instantly access different parts of your schedule:
 
-<img src="imgs/kb.jpg" alt="kb" width="450">
+<img src="imgs/orar-main-keyboard.png" alt="Main keyboard" width="450">
 
-- **Orarul de azi 📅** - Get today's schedule, including times and cabinets.
-- **Orarul de maine 📅** - See tomorrow's schedule.
-- **Săptămâna curentă 🗓️** - View the schedule for the current week.
-- **Săptămâna viitoare 🗓️** - View the schedule for next week.
+- **Orar 📅** - Open the interactive schedule with day tabs and current/next week tabs.
 - **SIMU📚** - Quick access to the student portal.
+- **Web 🌐** - Open the web schedule.
 
 ### 🔔 Notifications
 
@@ -97,11 +95,13 @@ classifications keep original text. You can switch back at any time.
 - `/donations` - Donation information
 
 #### Schedule Commands
-- `/today` - Today's schedule
-- `/tomorrow` - Tomorrow's schedule
+- `/orar` - Interactive schedule with day tabs and current/next week tabs
 - `/hours` - Schedule of hours (class periods + breaks)
-- `/curr_week` - Schedule for the current week
-- `/next_week` - Schedule for next week
+
+The old `/today`, `/tomorrow`, `/curr_week`, and `/next_week` commands are
+removed. Old reply-keyboard labels still open `/orar`.
+
+<img src="imgs/orar-schedule-card.png" alt="Orar schedule" width="450">
 
 #### Settings Commands
 - `/language` - Choose Romanian, Russian, or English

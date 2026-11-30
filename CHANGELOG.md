@@ -2,6 +2,29 @@
 
 All notable changes to ORAR_UTM_FCIM_BOT will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- Interactive `/orar` schedule with day tabs and current/next week tabs.
+- The card shows the group and week, localized date, and compact pair times.
+  With emoji display on, subjects are bold and rooms come before teachers.
+- Day tabs mark today with `•` and the open day with `✓`. Week tabs mark the
+  open week with `✓`.
+- `/orar` opens today while classes remain, otherwise the next day with
+  classes, scanning up to two weeks.
+- Old reply-keyboard labels open `/orar` and refresh the keyboard.
+
+### Changed
+- Main reply keyboard is one row: Orar, SIMU, Web.
+- Pair headers use `#5 · 15:15–16:45`.
+- `/today`, `/tomorrow`, `/curr_week`, and `/next_week` are removed. The old
+  reply-keyboard labels still work.
+- Romanian weekday labels use corrected diacritics.
+
+### Fixed
+- Whole-lab courses no longer print the subject twice.
+- Clock faces appear only in the hours label, not on every pair.
+
 ## [0.18.0] - 2026-11-30
 
 ### TL;DR
