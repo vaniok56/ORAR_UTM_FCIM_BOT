@@ -204,8 +204,7 @@ class PublicationStateTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_media_broadcast_cleans_up_after_workers_stop(self):
         import pandas as pd
         handler = self.handlers["message_confirmation"]
-        send_mess = dict(zip(handler.__code__.co_freevars,
-                             (cell.cell_contents for cell in handler.__closure__)))["send_mess"]
+        state = dict(zip(handler.__code__.co_freevars, handler.__closure__))
         users = pd.DataFrame([{"SENDER": f"U{1000 + number}"} for number in range(20)])
         media = Path("broadcast-media.bin")
         media.write_bytes(b"media")
@@ -218,16 +217,21 @@ class PublicationStateTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 active[0] -= 1
                 finished.append(sender)
-        def remove(path):
+        unlink = Path.unlink
+        def remove(path, **kwargs):
             removed_at.append(active[0])
-            Path(path).unlink()
+            unlink(path, **kwargs)
         self.client.upload_file = AsyncMock(return_value="uploaded")
         self.client.send_file = send_file
-        campaign = {"recipient": 5, "time": "Now", "user_id": 0, "text": "hello",
-                    "media_path": str(media), "language": "all"}
+        state["draft"].cell_contents.update(
+            recipient=5, target=None, user_id=0, text="hello", media_path=str(media),
+            language="all", step="confirm", button_message_id=1,
+        )
         with patch.object(self.admin.db, "get_all_users", return_value=users), \
-                patch.object(self.admin.os, "remove", side_effect=remove):
-            task = asyncio.create_task(send_mess(campaign))
+                 patch.object(self.admin, "broadcast_schedule_error", return_value=None), \
+                 patch.object(Path, "unlink", remove):
+            await self.call("message_confirmation", data=b"send_mess_yes", message_id=1, edit=AsyncMock())
+            task = state["worker"].cell_contents
             await asyncio.wait_for(started.wait(), 1)
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):

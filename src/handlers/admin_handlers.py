@@ -25,9 +25,40 @@ from year_migration import plan_year_migration
 from bulk_delivery import run_bulk
 
 moldova_tz = pytz.timezone('Europe/Chisinau')
+MAX_BROADCASTS = 4
+# Keep in sync with the ORAR restarter in docker-compose.yml.
+RESTART_TIMES = (datetime.time(7), datetime.time(20, 10))
+RESTART_BUFFER = datetime.timedelta(minutes=2)
 
 main_admin = "U500303890"  # Your user ID here as string
 contributors_df = pd.read_csv('contributors.csv')
+
+
+def now_local():
+    return datetime.datetime.now(moldova_tz)
+
+
+def parse_broadcast_target(value, now):
+    if value.strip().lower() == "now":
+        return None
+    wall = datetime.datetime.strptime(value.strip(), "%H:%M").time()
+    return moldova_tz.localize(datetime.datetime.combine(now.date(), wall), is_dst=None)
+
+
+def broadcast_schedule_error(target, now):
+    if target is not None and (target.date() != now.date() or target <= now):
+        return "That time has passed. Enter a later time today, or Now."
+    for clock in RESTART_TIMES:
+        restart = moldova_tz.localize(datetime.datetime.combine(now.date(), clock), is_dst=None)
+        if restart <= now < restart + datetime.timedelta(minutes=1):
+            return f"Bot restart at {restart:%H:%M}. Try again after this minute."
+        if now < restart:
+            cutoff = restart - RESTART_BUFFER
+            if (now if target is None else target) > cutoff:
+                return f"Bot restarts at {restart:%H:%M}; latest time you can book is {cutoff:%H:%M}."
+            break
+    return None  # After the evening restart, today's times can't cross tomorrow's 07:00.
+
 
 async def update_batch_status(client, state, chat_id, text):
     """Keep one live status message per upload batch.
@@ -99,7 +130,10 @@ def purge_stale_stages(root=UPLOAD_STAGE_ROOT):
 
 def register_admin_handlers(client, admins1, admins2, specialties, group_list):
     draft = {}
-    broadcast_task = None
+    waiting = []
+    active = None
+    worker = None
+    wake = asyncio.Event()
     pending_auto_migrations = {}
 
     recipient_names = {
@@ -115,28 +149,81 @@ def register_admin_handlers(client, admins1, admins2, specialties, group_list):
     }
     language_recipients = {1, 3, 5, 6, 7, 8, 9}
 
-    def clear_draft():
-        media_path = draft.get("media_path")
-        if media_path:
-            Path(media_path).unlink(missing_ok=True)
-        draft.clear()
+    def remove_media(path):
+        if path:
+            try:
+                Path(path).unlink(missing_ok=True)
+            except OSError as error:
+                send_logs(f"Could not remove broadcast attachment: {error}", "warning")
 
-    def finish_broadcast(task):
-        nonlocal broadcast_task
-        broadcast_task = None
-        if task.cancelled():
+    def clear_draft():
+        nonlocal draft
+        remove_media(draft.get("media_path"))
+        draft = {}
+
+    def occupied_slots():
+        return len(waiting) + (active is not None)
+
+    def queue_view():
+        lines = [f"Slots used: {occupied_slots()}/{MAX_BROADCASTS} "
+                 f"({int(active is not None)} sending, {len(waiting)} waiting)"]
+        buttons = []
+        for entry in sorted(waiting, key=lambda job: job["target"]):
+            campaign = entry["campaign"]
+            when = f"{entry['target']:%H:%M}"
+            recipient = recipient_names[campaign["recipient"]]
+            if campaign["user_id"]:
+                recipient += f" {campaign['user_id']}"
+            preview = " ".join(campaign["text"].split())[:40]
+            media = " [attachment]" if campaign.get("media_path") else ""
+            lines.append(f"{len(buttons) + 1}. {when} → {recipient}{media}: {preview}")
+            buttons.append([Button.inline(f"Cancel {len(buttons) + 1} ({when})",
+                                          f"bq_cancel:{entry['id']}".encode())])
+        buttons.append([Button.inline("Close", b"bq_close")])
+        return "\n".join(lines), buttons
+
+    @client.on(events.NewMessage(pattern=r"^/queue$"))
+    async def queue_command(event):
+        if not event.is_private or format_id(event.sender_id) != main_admin:
+            return
+        text, buttons = queue_view()
+        await event.reply(text, buttons=buttons, parse_mode=None, link_preview=False)
+
+    @client.on(events.CallbackQuery(pattern=rb"^bq_cancel:([0-9a-f]{24})$"))
+    async def cancel_queued(event):
+        if not event.is_private or format_id(event.sender_id) != main_admin:
+            return
+        job_id = event.pattern_match.group(1).decode()
+        entry = next((job for job in waiting if job["id"] == job_id), None)
+        if entry is None:
+            await event.answer("That message is no longer waiting.", alert=True)
+            return
+        waiting.remove(entry)
+        wake.set()
+        remove_media(entry["campaign"].get("media_path"))
+        send_logs(f"Admin broadcast {job_id} cancelled", "info")
+        text, buttons = queue_view()
+        await event.edit(text, buttons=buttons, parse_mode=None, link_preview=False)
+
+    @client.on(events.CallbackQuery(pattern=rb"^bq_close$"))
+    async def close_queue(event):
+        if not event.is_private or format_id(event.sender_id) != main_admin:
+            return
+        message = await event.get_message()
+        if message is None:
+            await event.answer("This queue view is gone.")
             return
         try:
-            task.result()
-        except Exception as error:
-            send_logs(f"Broadcast failed: {error}", "error")
+            await event.edit(message.raw_text, buttons=None, parse_mode=None, link_preview=False)
+        except MessageNotModifiedError:
+            pass
 
     @client.on(events.NewMessage(pattern=r'^/cancel_message$'))
     async def cancel_message(event):
         if format_id(event.sender_id) != main_admin:
             return
         if not draft:
-            await client.send_message(event.sender_id, "No active message draft.")
+            await client.send_message(event.sender_id, "No active message draft. Use /queue for waiting messages.")
             return
 
         clear_draft()
@@ -156,8 +243,10 @@ def register_admin_handlers(client, admins1, admins2, specialties, group_list):
         text += "/backup - manual database backup\n\n"
         text += "/use_backup - restore database from backup\n"
         text += "/cancel_restore - cancel a pending database restore\n\n"
-        text += "/message - send a message to users\n"
-        text += "/cancel_message - cancel the current message draft\n\n"
+        if format_id(SENDER) == main_admin:
+            text += "/message - send or schedule a broadcast\n"
+            text += "/cancel_message - cancel the current message draft\n"
+            text += "/queue - view or cancel waiting broadcasts\n\n"
         text += "/debug_next - debug print next course\n\n"
         text += "/logs - send the latest log file\n\n"
         text += "/auto_migrate - match user years to schedule groups\n\n"
@@ -298,8 +387,8 @@ def register_admin_handlers(client, admins1, admins2, specialties, group_list):
         if draft:
             await event.reply("Finish or cancel current message draft.")
             return
-        if broadcast_task and not broadcast_task.done():
-            await event.reply("One broadcast is already scheduled or running.")
+        if occupied_slots() >= MAX_BROADCASTS:
+            await event.reply(f"All {MAX_BROADCASTS} broadcast slots are taken. Check /queue.")
             return
 
         draft["step"] = "recipient"
@@ -383,15 +472,24 @@ def register_admin_handlers(client, admins1, admins2, specialties, group_list):
             return
 
         if step == "time":
-            if user_input.lower() != "now":
-                try:
-                    datetime.datetime.strptime(user_input, "%H:%M")
-                except ValueError:
-                    await event.reply('Invalid time. Use HH:MM or "Now".')
-                    return
-            draft["time"] = user_input
-            draft["step"] = "content"
-            await event.reply("Send your message (text or attach image/file with caption):")
+            now = now_local()
+            try:
+                target = parse_broadcast_target(user_input, now)
+            except (pytz.AmbiguousTimeError, pytz.NonExistentTimeError):
+                await event.reply('That local time is skipped or repeated today. Pick another time or "Now".')
+                return
+            except ValueError:
+                await event.reply('Invalid time. Use HH:MM or "Now".')
+                return
+            if error := broadcast_schedule_error(target, now):
+                await event.reply(error)
+                return
+            draft["target"] = target
+            if "text" in draft:
+                await prompt_confirmation(event)
+            else:
+                draft["step"] = "content"
+                await event.reply("Send your message (text or attach image/file with caption):")
             return
 
         if step != "content":
@@ -399,31 +497,45 @@ def register_admin_handlers(client, admins1, admins2, specialties, group_list):
         if not user_input and not event.media:
             return
 
+        current = draft
+        current["step"] = "downloading"
         try:
-            draft["media_path"] = await event.download_media("temp/") if event.media else None
+            media_path = await event.download_media("temp/") if event.media else None
         except Exception as error:
+            if draft is not current:
+                return
+            draft["step"] = "content"
             send_logs(f"Error downloading media: {error}", "error")
             await event.reply(f"Error with media: {error}")
             return
 
-        draft["text"] = user_input
+        if draft is not current:
+            remove_media(media_path)
+            return
+        draft.update(text=user_input, media_path=media_path)
+        await prompt_confirmation(event)
+
+    async def prompt_confirmation(event):
+        current = draft
         draft["step"] = "confirm"
         summary = f"\nSend to: {recipient_names[draft['recipient']]}"
         if draft["user_id"]:
             summary += f"\nUser ID: {draft['user_id']}"
         if draft["recipient"] in language_recipients:
             summary += f"\nLanguage filter: {draft['language']}"
-        summary += f"\nTime: {draft['time']}\nMessage: \n{draft['text']}"
-        await event.reply(summary)
+        target = draft["target"]
+        when = "Now" if target is None else f"{target:%H:%M}"
+        summary += f"\nTime: {when}\nMessage: \n{draft['text']}"
         message = await event.reply(
-            "Send the message?",
+            summary,
             buttons=[[Button.inline("Yes", data=b"send_mess_yes"), Button.inline("No", data=b"send_mess_no")]],
         )
-        draft["button_message_id"] = message.id
+        if draft is current:
+            draft["button_message_id"] = message.id
 
     @client.on(events.CallbackQuery(pattern=rb"^send_mess_(yes|no)$"))
     async def message_confirmation(event):
-        nonlocal broadcast_task
+        nonlocal worker, draft
         if format_id(event.sender_id) != main_admin:
             return
         if draft.get("step") != "confirm" or draft.get("button_message_id") != event.message_id:
@@ -436,44 +548,67 @@ def register_admin_handlers(client, admins1, admins2, specialties, group_list):
             await event.edit("Message sending canceled.")
             return
 
-        campaign = draft.copy()
-        draft.clear()
-        broadcast_task = asyncio.create_task(send_mess(campaign))
-        broadcast_task.add_done_callback(finish_broadcast)
-        await event.answer("Scheduling message...")
-        await event.edit("Message scheduled successfully!")
+        now = now_local()
+        scheduled = draft["target"]
+        if error := broadcast_schedule_error(scheduled, now):
+            draft["step"] = "time"
+            draft.pop("button_message_id", None)
+            await event.edit(error, buttons=None, parse_mode=None)
+            return
+        if occupied_slots() >= MAX_BROADCASTS:
+            await event.answer(f"All {MAX_BROADCASTS} slots are taken. Check /queue.", alert=True)
+            return
 
-    #send the custom message
-    async def send_mess(campaign):
+        target = now if scheduled is None else scheduled
+        waiting.append({"id": secrets.token_hex(12), "target": target, "campaign": draft})
+        draft = {}  # The queue owns the old draft's attachment now.
+        occupied = occupied_slots()
+        wake.set()
+        if worker is None:
+            worker = asyncio.create_task(dispatch_broadcasts())
+        when = "Now" if scheduled is None else f"{target:%H:%M}"
+        await event.edit(f"Queued for {when}. Slots used: {occupied}/{MAX_BROADCASTS}.",
+                         buttons=None)
+
+    async def dispatch_broadcasts():
+        nonlocal active, worker
+        try:
+            while waiting:
+                entry = min(waiting, key=lambda job: job["target"])
+                delay = (entry["target"] - now_local()).total_seconds()
+                if delay > 0:
+                    wake.clear()
+                    try:
+                        await asyncio.wait_for(wake.wait(), timeout=delay)
+                    except TimeoutError:
+                        pass
+                    continue  # A wake or timeout is not permission to send.
+                waiting.remove(entry)
+                active = entry
+                campaign = entry["campaign"]
+                try:
+                    send_logs(f"Admin broadcast {entry['id']} starting (target {entry['target']:%H:%M})", "info")
+                    await send_campaign(campaign)
+                except Exception as error:
+                    send_logs(f"Admin broadcast {entry['id']} failed: {error}", "error")
+                finally:
+                    active = None
+                    remove_media(campaign.get("media_path"))
+        except asyncio.CancelledError:
+            for entry in waiting:
+                remove_media(entry["campaign"].get("media_path"))
+            waiting.clear()
+            raise
+        finally:
+            worker = None
+
+    async def send_campaign(campaign):
         to_who = campaign["recipient"]
-        when = campaign["time"]
         useridd = campaign["user_id"]
         text = campaign["text"]
         media_path = campaign.get("media_path")
         lang_filter = campaign.get("language")
-        def cleanup_media():
-            if media_path and os.path.exists(media_path):
-                os.remove(media_path)
-                send_logs(f"Removed temp file: {media_path}", 'info')
-
         try:
-            if when.lower() != "now":
-                scheduled = datetime.datetime.strptime(when, "%H:%M").time()
-                now = datetime.datetime.now(moldova_tz)
-                target_time = now.replace(
-                    hour=scheduled.hour,
-                    minute=scheduled.minute,
-                    second=0,
-                    microsecond=0,
-                )
-                if target_time <= now:
-                    target_time += datetime.timedelta(days=1)
-                try:
-                    await asyncio.sleep((target_time - now).total_seconds())
-                except asyncio.CancelledError:
-                    cleanup_media()
-                    raise
-
             if to_who == 1:
                 all_users = db.get_all_users_with('SENDER', main_admin)
             elif to_who == 2:
@@ -493,16 +628,13 @@ def register_admin_handlers(client, admins1, admins2, specialties, group_list):
                 send_logs(f"Sending to Year {to_who - 5}", 'info')
             else:
                 send_logs("No users to send a message", 'info')
-                cleanup_media()
                 return
                 
             if len(all_users) == 0:
                 send_logs("No users found to send message to", 'warning')
-                cleanup_media()
                 return
         except Exception as e:
             send_logs(f"Error retrieving users for message: {e}", 'error')
-            cleanup_media()
             return
         
         # Apply language filter for group broadcasts
@@ -514,29 +646,27 @@ def register_admin_handlers(client, admins1, admins2, specialties, group_list):
                     all_users = all_users[all_users['lang'] == lang_filter]
                 send_logs(f"Filtered by language '{lang_filter}': {len(all_users)} users", 'info')
         
-        try:
-            uploaded_media = None
-            if media_path and os.path.exists(media_path):
-                try:
-                    uploaded_media = await client.upload_file(media_path)
-                except Exception as e:
-                    send_logs(f"Error uploading media initially: {e}", 'error')
+        uploaded_media = None
+        if media_path and os.path.exists(media_path):
+            try:
+                uploaded_media = await client.upload_file(media_path)
+            except Exception as e:
+                send_logs(f"Error uploading media initially: {e}", 'error')
 
-            total_users = len(all_users)
-            send_logs(f"Starting broadcast to {total_users} users...", 'info')
-            async def send_recipient(user):
-                sender = int(user[1:])
-                guard = lambda: (db.get_user_for_delivery(user) or {}).get('delivery_status') in ('unknown', 'delivered')
-                media = uploaded_media or (media_path if media_path and os.path.exists(media_path) else None)
-                if media:
-                    sent = await client.send_file(sender, media, caption=text, parse_mode="Markdown", bulk=True, delivery_guard=guard)
-                else:
-                    sent = await client.send_message(sender, text, parse_mode="Markdown", bulk=True, delivery_guard=guard)
-                return sent is not None
+        total_users = len(all_users)
+        send_logs(f"Starting broadcast to {total_users} users...", 'info')
 
-            await run_bulk(all_users['SENDER'].tolist(), send_recipient, 'Admin broadcast', send_logs)
-        finally:
-            cleanup_media()
+        async def send_recipient(user):
+            sender = int(user[1:])
+            guard = lambda: (db.get_user_for_delivery(user) or {}).get('delivery_status') in ('unknown', 'delivered')
+            media = uploaded_media or (media_path if media_path and os.path.exists(media_path) else None)
+            if media:
+                sent = await client.send_file(sender, media, caption=text, parse_mode="Markdown", bulk=True, delivery_guard=guard)
+            else:
+                sent = await client.send_message(sender, text, parse_mode="Markdown", bulk=True, delivery_guard=guard)
+            return sent is not None
+
+        await run_bulk(all_users['SENDER'].tolist(), send_recipient, 'Admin broadcast', send_logs)
 
     #/debug_next admin
     @client.on(events.NewMessage(pattern=r'^/debug_next$'))

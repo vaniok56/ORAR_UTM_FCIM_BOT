@@ -121,8 +121,9 @@ classifications keep original text. You can switch back at any time.
 - `/debug_next` - Print the next course for debugging
 - `/logs` - Send the latest log file
 - `/auto_migrate` - Match users' academic years to loaded schedule groups
-- `/message` - Send message to users
+- `/message` - Send or queue a message to users
 - `/cancel_message` - Cancel current message draft
+- `/queue` - View or cancel waiting broadcasts
 - `/holidays` - Pause/resume scheduled notifications
 - `/update_schedule` - Review and publish dean XLSX schedules, with optional PDF audit
 - `/contrib` - List schedule contributors
