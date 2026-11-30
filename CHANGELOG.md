@@ -2,6 +2,48 @@
 
 All notable changes to ORAR_UTM_FCIM_BOT will be documented in this file.
 
+## [0.18.0] - 2026-11-30
+
+### TL;DR
+The admin message flow is now a four-slot queue. One dispatcher sends
+campaigns in target order, one at a time, and `/queue` lets the main admin
+cancel waiting entries. Scheduling rejects past times, DST gaps, and targets
+that the daily restart would drop. No database migration required.
+
+### Added
+- Four slots (`MAX_BROADCASTS`), including the campaign being sent.
+  `/message` refuses a fifth at the start and at confirmation.
+- `/queue` lists waiting campaigns with target time, recipient, attachment
+  marker, and a 40-character preview. Each entry has a Cancel button; Close
+  hides them.
+- Restart guard for 07:00 and 20:10 Europe/Chisinau. Targets after the
+  two-minute cutoff are rejected because a restart would drop the queue; the
+  reply gives the latest bookable time. `Now` is blocked inside the buffer and
+  during the restart minute.
+- DST gaps and repeated times get a retry prompt instead of a guess.
+
+### Changed
+- Campaigns send in target order, one at a time. Equal times keep the order
+  the admin queued them. A failed campaign is logged and the next still runs.
+- Times must be later today. Past times are rejected instead of sliding to
+  tomorrow. `Now` starts after overdue campaigns and before future ones.
+- A campaign accepted before midnight still starts after midnight if earlier
+  sends delay it.
+- Confirmation rechecks the time and slot count. An expired target returns the
+  draft to the time prompt and invalidates the old Yes button.
+- `/cancel_message` stays draft-only; with no draft it points to `/queue`.
+  Cancelling a waiting entry does not stop the active send. Manual restarts
+  and crashes still drop the queue.
+- Restart times live in both `admin_handlers.py` and `docker-compose.yml`.
+  Change both.
+
+### Fixed
+- A download that finishes after its draft was replaced is deleted, not
+  attached to the next draft.
+- Attachments are removed after send, failure, or cancel. Cleanup errors are
+  logged.
+- `/admin_help` shows broadcast commands only to the main admin.
+
 ## [0.17.1] - 2026-11-03
 
 ### TL;DR
