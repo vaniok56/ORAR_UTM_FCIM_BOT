@@ -128,9 +128,14 @@ class EmojiSettingTests(unittest.IsolatedAsyncioTestCase):
             if lang == "ro":
                 self.assertTrue(on.startswith("Emoji pornite ✅\n\nAfișează emoji în orar, /hours și notificări.\nExemplu:\n"))
             self.assertNotIn("\n Time:", off)
-            for glyph in ("🕗", "🍽️", "☕"):
-                self.assertIn(glyph, self.runtime.format_hours(lang, emoji=True))
-                self.assertNotIn(glyph, self.runtime.format_hours(lang, emoji=False))
+            hours_on = self.runtime.format_hours(lang, emoji=True)
+            hours_off = self.runtime.format_hours(lang, emoji=False)
+            for glyph in ("🍽️", "☕"):
+                self.assertIn(glyph, hours_on)
+                self.assertNotIn(glyph, hours_off)
+            self.assertIn("#1 · 8:00–9:30", hours_on)
+            self.assertTrue(hours_on.endswith("#7 · 18:45–20:15"))
+            self.assertTrue(hours_off.endswith("#7 · 18:45–20:15"))
 
     async def test_fresh_read_failure_skips_reminder(self):
         self.namespace["print_next_course"] = Mock(return_value="raw schedule")

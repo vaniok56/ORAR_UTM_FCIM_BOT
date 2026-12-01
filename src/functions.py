@@ -386,15 +386,16 @@ def emoji_preview(lang, enabled):
 
 
 def format_hours(lang=DEFAULT_LANG, *, emoji=True):
-    text = get_text(lang, "hours_title")
+    text = "<b>" + get_text(lang, "hours_title") + "</b>"
     for i, hour in enumerate(hours):
-        clock = (clock_face(hour[0]) + " ") if emoji else ""
-        text += "\n" + get_text(lang, "pair_label", index=i+1) + "\n"
-        text += get_text(lang, "hour_label", time=hour[0], clock=clock) + "\n"
+        text += f"\n\n#{i + 1} · {display_time(hour[0])}"
+        if i == len(hours) - 1:
+            continue
         duration = get_text(lang, "break_30" if i == 2 else "break_15")
+        label = get_text(lang, "break_label", duration=duration)
         if emoji:
-            duration = ("🍽️ " if i == 2 else "☕ ") + duration
-        text += get_text(lang, "break_label", duration=duration) + "\n"
+            label = ("🍽️ " if i == 2 else "☕ ") + label
+        text += "\n" + label
     return text
 
 
