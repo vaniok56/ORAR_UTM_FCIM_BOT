@@ -111,64 +111,75 @@ class ScheduleHelperTests(unittest.TestCase):
                 self.functions.last_course_end(datetime.date(2026, 11, 30), "SAMPLE", 0)
             )
 
-    def test_keyboard_markers_use_check_and_today_dot(self):
-        rows = self.functions.week_view_keyboard(
-            "ro", 0, [0, 1, 2, 3, 4], 2, datetime.date(2026, 11, 30),
-        )
-        self.assertEqual(
-            [button.text for button in rows[0]],
-            ["• Lu", "Ma", "Mi ✓", "Jo", "Vi"],
-        )
-        self.assertEqual(rows[0][2].type.data, b"wv:0:2")
-        self.assertEqual(
-            [button.text for button in rows[1]],
-            ["Aceasta ✓", "Viitoare"],
-        )
+    def day_text(self, courses, target=datetime.date(2026, 11, 30), now=None, lang="ro", offset=0):
+        with patch.object(self.functions, "get_schedule_and_groups",
+                          return_value=(object(), ["SAMPLE"])), \
+                patch.object(self.functions, "get_daily_courses", return_value=courses):
+            return self.functions.week_view_text(target, offset, "SAMPLE", 0, lang, now)
 
+    def test_keyboard_has_week_arrows_day_tabs_and_today(self):
         rows = self.functions.week_view_keyboard(
-            "ro", 0, [0, 1, 2, 3, 4], 0, datetime.date(2026, 11, 30),
+            "ro", datetime.date(2026, 11, 30), [0, 1, 2, 3, 4], 2,
         )
-        self.assertEqual(rows[0][0].text, "• Lu ✓")
-
-        rows = self.functions.week_view_keyboard(
-            "ro", 1, [0, 1, 2, 3, 4], 0, datetime.date(2026, 11, 30),
-        )
-        self.assertEqual([button.text for button in rows[0]],
-                         ["Lu ✓", "Ma", "Mi", "Jo", "Vi"])
+        self.assertEqual([button.text for button in rows[0]], ["◀", "30.11 – 04.12", "▶"])
+        self.assertEqual([button.data for button in rows[0]],
+                         [b"w:2026-11-23:2", b"w:2026-11-30:2", b"w:2026-12-07:2"])
         self.assertEqual([button.text for button in rows[1]],
-                         ["Aceasta", "Viitoare ✓"])
+                         ["Lu 30", "Ma 1", "• Mi 2 •", "Jo 3", "Vi 4"])
+        self.assertEqual(rows[1][0].data, b"w:2026-11-30:0")
+        self.assertEqual([(button.text, button.data) for button in rows[2]],
+                         [("Azi", b"w:today")])
 
-    def test_message_text_has_numeric_date_and_week_label(self):
-        with patch.object(self.functions, "print_day", return_value="\n#1 · 8:00–9:30\n"):
-            current = self.functions.week_view_text(
-                datetime.date(2026, 11, 30), 0, "SAMPLE", 0, "ro",
-            )
-            following = self.functions.week_view_text(
-                datetime.date(2026, 12, 1), 1, "SAMPLE", 0, "ro",
-            )
-        self.assertIn("<b>SAMPLE</b> · Săptămâna aceasta", current)
-        self.assertIn("<b>Luni, 30.11</b>", current)
-        self.assertIn("<b>SAMPLE</b> · Săptămâna viitoare", following)
-        self.assertIn("<b>Marți, 01.12</b>", following)
+        rows = self.functions.week_view_keyboard(
+            "ro", datetime.date(2026, 11, 30), [0, 1, 2, 3, 4, 5], 5,
+        )
+        self.assertEqual(rows[0][1].text, "30.11 – 05.12")
+        self.assertEqual(rows[1][5].text, "• Sâ 5 •")
+
+    def test_header_marks_today_and_names_the_week(self):
+        text = self.day_text([], datetime.date(2026, 12, 1),
+                             datetime.datetime(2026, 12, 1, 10, 0))
+        self.assertTrue(text.startswith(
+            "<b>Marți, 01.12</b> · azi\n<i>SAMPLE · Săptămâna curentă</i>"))
+        text = self.day_text([], datetime.date(2026, 12, 7), offset=1)
+        self.assertTrue(text.startswith(
+            "<b>Luni, 07.12</b>\n<i>SAMPLE · Săptămâna viitoare</i>"))
+        text = self.day_text([], datetime.date(2026, 12, 14), offset=2)
+        self.assertIn("<i>SAMPLE</i>", text)
+
+    def test_pairs_have_tags_details_breaks_and_now_marker(self):
+        courses = [
+            (1, "c. Programare Web\nPopa A.\n3-101"),
+            (2, "sem. Programare Web\nPopa A.\n412"),
+            (5, "lab. Baze de date\nCeban I.\n509"),
+        ]
+        text = self.day_text(courses, datetime.date(2026, 11, 30),
+                             datetime.datetime(2026, 11, 30, 10, 0))
+        self.assertIn("<code>08:00–09:30</code> <b>Programare Web</b> [curs]\n└ 3-101 · Popa A.", text)
+        self.assertIn("<blockquote><code>09:45–11:15</code> <b>Programare Web</b> [sem] ▶ acum"
+                      "\n└ 412 · Popa A.</blockquote>", text)
+        self.assertIn("⏸ pauză 4h", text)
+        self.assertIn("<code>15:15–16:45</code> <b>Baze de date</b> [lab]", text)
+        self.assertEqual(text.count("▶ acum"), 1)
+        # The 30-minute lunch break is not a gap; 1h30 is.
+        self.assertNotIn("pauză", self.day_text([(3, "x"), (4, "y")]))
+        self.assertIn("⏸ pauză 1h30", self.day_text([(1, "x"), (3, "y")]))
+        # Other days never get the marker.
+        self.assertNotIn("▶", self.day_text(courses, datetime.date(2026, 12, 1),
+                                            datetime.datetime(2026, 11, 30, 10, 0)))
 
     def test_empty_day_text_in_all_languages(self):
-        phrases = {"ro": "Nu ai perechi.", "en": "No classes.", "ru": "Нет пар."}
+        phrases = {"ro": "Liber", "en": "Free", "ru": "Свободно"}
         day_names = {"ro": "Luni", "en": "Monday", "ru": "Понедельник"}
-        with patch.object(self.functions, "print_day", return_value=""):
-            for lang, phrase in phrases.items():
-                with self.subTest(lang=lang):
-                    text = self.functions.week_view_text(
-                        datetime.date(2026, 11, 30), 0, "SAMPLE", 0, lang,
-                    )
-                    self.assertIn(f"<b>{day_names[lang]}, 30.11</b>", text)
-                    self.assertTrue(text.endswith("\n" + phrase))
+        for lang, phrase in phrases.items():
+            with self.subTest(lang=lang):
+                text = self.day_text([], lang=lang)
+                self.assertIn(f"<b>{day_names[lang]}, 30.11</b>", text)
+                self.assertTrue(text.endswith("\n\n" + phrase))
 
     def test_longest_realistic_day_stays_under_telegram_limit(self):
-        pair = "\n#1 · 8:00–9:30\n<b>" + "x" * 200 + "</b>\n🏫 101\n🧑‍🏫 Name\n"
-        with patch.object(self.functions, "print_day", return_value=pair * 7):
-            text = self.functions.week_view_text(
-                datetime.date(2026, 11, 30), 0, "SAMPLE", 0, "ro",
-            )
+        raw = "c. " + "x" * 200 + "\nName A.\n101"
+        text = self.day_text([(index, raw) for index in range(1, 8)])
         self.assertLess(len(text), 4096)
 
     def test_reply_keyboard_has_three_buttons_in_one_row(self):
@@ -220,7 +231,6 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
             "week_view_days": Mock(return_value=[0, 1, 2, 3, 4]),
             "week_view_text": self.functions.week_view_text,
             "week_view_keyboard": self.functions.week_view_keyboard,
-            "current_pair_index": Mock(return_value=0),
             "db": SimpleNamespace(get_user_for_delivery=Mock(return_value=self.user)),
             "format_id": self.functions.format_id,
             "get_text": self.get_text,
@@ -319,32 +329,41 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
             datetime.date(2026, 12, 5),
         )
 
-    def test_week_offset_and_date_are_relative_to_now(self):
+    def test_week_offset_and_callback_date(self):
         now = datetime.datetime(2026, 12, 2, 10, 0)
         self.assertEqual(
             self.scope["_orar_week_offset"](datetime.date(2026, 12, 4), now), 0)
         self.assertEqual(
             self.scope["_orar_week_offset"](datetime.date(2026, 12, 7), now), 1)
         self.assertEqual(
-            self.scope["_orar_date"](now, 1, 2), datetime.date(2026, 12, 9))
+            self.scope["_orar_week_offset"](datetime.date(2026, 11, 23), now), -1)
+        self.assertEqual(
+            self.scope["_orar_date"](now, "w:2027-03-01:2"), datetime.date(2027, 3, 3))
+        self.assertEqual(self.scope["_orar_date"](now, "w:today"), datetime.date(2026, 12, 2))
+        sunday = datetime.datetime(2026, 12, 6, 10, 0)
+        self.assertEqual(self.scope["_orar_date"](sunday, "w:today"), datetime.date(2026, 12, 7))
+        for data in ("w:2026-12-01:0", "w:2026-13-01:0"):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                self.scope["_orar_date"](now, data)
 
     def test_saturday_fallback_to_monday_when_target_week_has_no_tab(self):
         self.scope["week_view_days"].return_value = [0, 1, 2, 3, 4]
         now = datetime.datetime(2026, 12, 5, 10, 0)
-        with patch.object(self.functions, "print_day", return_value="\n#1 · 8:00–9:30\n"):
+        with patch.object(self.functions, "get_schedule_and_groups",
+                          return_value=(object(), ["SAMPLE"])), \
+                patch.object(self.functions, "get_daily_courses", return_value=[]):
             text, buttons = self.scope["_orar_render"](
                 self.user, "ro", datetime.date(2026, 12, 5), now,
             )
-        self.assertIn("<b>Luni, 30.11</b>", text)
-        self.assertEqual(buttons[0][0].text, "Lu ✓")
-        self.assertEqual(buttons[1][0].text, "Aceasta ✓")
+            self.assertIn("<b>Luni, 30.11</b>", text)
+            self.assertEqual(buttons[1][0].text, "• Lu 30 •")
+            self.assertEqual(buttons[0][1].data, b"w:2026-11-30:0")
 
-        with patch.object(self.functions, "print_day", return_value="\n#1 · 8:00–9:30\n"):
             text, buttons = self.scope["_orar_render"](
                 self.user, "ro", datetime.date(2026, 12, 12), now,
             )
         self.assertIn("<b>Luni, 07.12</b>", text)
-        self.assertEqual(buttons[1][1].text, "Viitoare ✓")
+        self.assertIn("Săptămâna viitoare", text)
 
     async def test_orar_handler_sends_navigator(self):
         self.scope["_orar_payload"].return_value = ("TEXT", [["day"], ["week"]])
@@ -399,7 +418,7 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_callback_edits_and_answers(self):
         self.scope["_orar_callback_payload"].return_value = ("TEXT", [["day"]])
-        event = SimpleNamespace(data=b"wv:1:2", edit=AsyncMock(), answer=AsyncMock())
+        event = SimpleNamespace(data=b"w:2026-12-07:2", edit=AsyncMock(), answer=AsyncMock())
         await self.scope["week_view_callback"](event)
         event.edit.assert_awaited_once_with(
             "TEXT", parse_mode="HTML", buttons=[["day"]],
@@ -409,7 +428,7 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
     async def test_active_tap_swallows_message_not_modified(self):
         self.scope["_orar_callback_payload"].return_value = ("TEXT", [["day"]])
         event = SimpleNamespace(
-            data=b"wv:0:2",
+            data=b"w:2026-11-30:2",
             edit=AsyncMock(side_effect=self.message_not_modified(request=object())),
             answer=AsyncMock(),
         )
@@ -425,7 +444,7 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
         for error, key in cases:
             with self.subTest(key=key):
                 event = SimpleNamespace(
-                    data=b"wv:0:0", edit=AsyncMock(), answer=AsyncMock(),
+                    data=b"w:today", edit=AsyncMock(), answer=AsyncMock(),
                 )
                 self.scope["_orar_callback_payload"].side_effect = error
                 await self.scope["week_view_callback"](event)

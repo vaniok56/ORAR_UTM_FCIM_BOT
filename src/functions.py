@@ -7,7 +7,7 @@ from html import escape
 from telethon import Button, types
 import handlers.db as db
 import re
-from course_classification import format_course, load_classifications, select_subgroup, viewer_subgroup
+from course_classification import classify, format_course, load_classifications, select_subgroup, viewer_subgroup
 from schedule_groups import extract_schedule_groups, normalize_schedule_version
 
 
@@ -489,51 +489,105 @@ def last_course_end(target_date, cur_group, subgrupa, study_year=None):
     return datetime.time(hour, minute)
 
 
-def week_view_text(target_date, week_offset, cur_group, subgrupa, lang,
-                   now_pair=None, *, study_year=None, emoji=True):
-    parity = target_date.isocalendar().week % 2
-    week_key = ("schedule_current_week"
-                if week_offset == 0
-                else "schedule_next_week")
-    day_name = get_week_days(lang)[target_date.weekday()]
-    daily = print_day(
-        target_date.weekday(), cur_group, parity, subgrupa, lang, now_pair,
-        study_year=study_year, emoji=emoji,
-    )
-    text = (f"<b>{escape(cur_group)}</b> · " + get_text(lang, week_key) +
-            "\n\n<b>" + day_name + ", " + target_date.strftime("%d.%m") + "</b>\n")
-    if daily:
-        return text + daily
-    return text + "\n" + get_text(lang, "schedule_no_pairs")
+# Optional "1)"/"2)" subgroup number, then an optional "c." / "sem." / "lab" type token.
+COURSE_PREFIX = re.compile(r"(?i)^(?:[12]\)\s*)?(?:(c|sem|lab)(?:\.\s*|\s+|$))?")
+COURSE_KIND_KEYS = {"c": "kind_lecture", "sem": "kind_seminar", "lab": "kind_lab"}
+WEEK_KEYS = {-1: "schedule_previous_week", 0: "schedule_current_week", 1: "schedule_next_week"}
 
 
-def week_view_keyboard(lang, week_offset, days, selected_day, today):
-    monday = today - datetime.timedelta(days=today.weekday())
+def slot_minutes(slot):
+    """"8.00-9.30" -> (480, 570)."""
+    return tuple(int(hour) * 60 + int(minute)
+                 for hour, minute in (part.strip().split(".") for part in str(slot).split("-")))
+
+
+def clock_text(minutes):
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def course_blocks(raw, classified):
+    """(subject, kind_key, details) for each class in one schedule cell."""
+    item = classified.get(str(raw)) or classify(raw)
+    if item["status"] == "classified":
+        entries = [(entry["subject"], entry["rooms"] + entry["teachers"], entry.get("lab"))
+                   for entry in item.get("entries", [item])]
+    else:
+        # ponytail: unparsed cells show line 1 as subject, the rest as details.
+        lines = [line.strip() for line in str(raw).splitlines() if line.strip()]
+        entries = [(lines[0], lines[1:], None)]
+    blocks = []
+    for subject, details, lab in entries:
+        prefix = COURSE_PREFIX.match(subject)
+        kind = "lab" if lab else (prefix.group(1) or "").lower()
+        subject = " ".join(subject[prefix.end():].split()) or subject
+        blocks.append((subject, COURSE_KIND_KEYS.get(kind), details))
+    return blocks
+
+
+def gap_text(minutes):
+    return f"{minutes // 60}h{minutes % 60:02d}" if minutes % 60 else f"{minutes // 60}h"
+
+
+def week_view_text(target_date, week_offset, cur_group, subgrupa, lang, now=None, *, study_year=None):
+    """Day card: header, then two lines per class, long breaks and the running class."""
+    schedule, groups = get_schedule_and_groups(cur_group, study_year)
+    col_gr = groups.index(cur_group) + schedule_column_start
+    courses = get_daily_courses(schedule, target_date.isocalendar().week % 2, col_gr,
+                                target_date.weekday(), subgrupa)
+    classified = classifications_by_schedule.get(id(schedule), {})
+    is_today = now is not None and now.date() == target_date
+    now_minutes = now.hour * 60 + now.minute if is_today else -1
+
+    title = f"<b>{get_week_days(lang)[target_date.weekday()]}, {target_date:%d.%m}</b>"
+    if is_today:
+        title += " " + get_text(lang, "tag_today")
+    subtitle = escape(cur_group)
+    if week_offset in WEEK_KEYS:
+        subtitle += " · " + get_text(lang, WEEK_KEYS[week_offset])
+    parts = [f"{title}\n<i>{subtitle}</i>"]
+    if not courses:
+        parts.append(get_text(lang, "schedule_no_pairs"))
+
+    previous_end = None
+    for index, raw in courses:
+        start, end = slot_minutes(hours[index - 1][0])
+        if previous_end is not None and start - previous_end >= 60:
+            parts.append(get_text(lang, "schedule_gap", duration=gap_text(start - previous_end)))
+        previous_end = end
+        blocks = course_blocks(raw, classified)
+        for number, (subject, kind, details) in enumerate(blocks, 1):
+            label = f"{number}) {subject}" if len(blocks) > 1 else subject
+            line = f"<code>{clock_text(start)}–{clock_text(end)}</code> <b>{escape(label)}</b>"
+            if kind:
+                line += " " + get_text(lang, kind)
+            running = start <= now_minutes < end
+            if running:
+                line += " " + get_text(lang, "tag_now")
+            if details:
+                line += "\n└ " + " · ".join(escape(detail) for detail in details)
+            parts.append(f"<blockquote>{line}</blockquote>" if running else line)
+    return "\n\n".join(parts)
+
+
+def week_view_keyboard(lang, monday, days, selected_day):
+    """Rows: ◀ week ▶ / day tabs / Azi. Callback data carries the Monday date, so no saved state."""
+    def button(text, week_monday, day):
+        return Button.inline(text, data=f"w:{week_monday.isoformat()}:{day}".encode())
+
+    week = datetime.timedelta(days=7)
+    last_day = monday + datetime.timedelta(days=days[-1])
     labels = get_week_days_short(lang)
     day_row = []
     for day in days:
-        date = monday + datetime.timedelta(days=7 * week_offset + day)
-        label = labels[day]
-        if day == selected_day:
-            label = f"{label} ✓"
-        if date == today:
-            label = f"• {label}"
-        day_row.append(
-            Button.inline(label, data=f"wv:{week_offset}:{day}".encode())
-        )
-    current_label = get_text(lang, "week_tab_current")
-    next_label = get_text(lang, "week_tab_next")
-    week_row = [
-        Button.inline(
-            f"{current_label} ✓" if week_offset == 0 else current_label,
-            data=f"wv:0:{selected_day}".encode(),
-        ),
-        Button.inline(
-            f"{next_label} ✓" if week_offset == 1 else next_label,
-            data=f"wv:1:{selected_day}".encode(),
-        ),
+        label = f"{labels[day]} {(monday + datetime.timedelta(days=day)).day}"
+        day_row.append(button(f"• {label} •" if day == selected_day else label, monday, day))
+    return [
+        [button("◀", monday - week, selected_day),
+         button(f"{monday:%d.%m} – {last_day:%d.%m}", monday, selected_day),
+         button("▶", monday + week, selected_day)],
+        day_row,
+        [Button.inline(get_text(lang, "btn_today_short"), data=b"w:today")],
     ]
-    return [day_row, week_row]
 
 def get_next_course_time(now=None, after=None):
     now = now or datetime.datetime.now(moldova_tz)

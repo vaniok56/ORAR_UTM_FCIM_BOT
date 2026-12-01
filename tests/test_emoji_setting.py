@@ -231,7 +231,6 @@ class EmojiSettingTests(unittest.IsolatedAsyncioTestCase):
             for enabled in (True, False, True, False):
                 for output in (
                     self.runtime.print_day(1, "SAMPLE", 0, 0, "en", 1, emoji=enabled),
-                    self.runtime.week_view_text(datetime.date(2026, 11, 30), 0, "SAMPLE", 0, "en", emoji=enabled),
                     self.runtime.print_next_course(1, "SAMPLE", 0, 1, 0, "en", emoji=enabled),
                 ):
                     self.assertEqual("📖" in output, enabled)

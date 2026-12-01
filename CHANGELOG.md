@@ -5,11 +5,16 @@ All notable changes to ORAR_UTM_FCIM_BOT will be documented in this file.
 ## [Unreleased]
 
 ### Added
-- Interactive `/orar` schedule with day tabs and current/next week tabs.
-- The card shows the group and week, localized date, and compact pair times.
-  With emoji display on, subjects are bold and rooms come before teachers.
-- Day tabs mark today with `•` and the open day with `✓`. Week tabs mark the
-  open week with `✓`.
+- Interactive `/orar` schedule with `◀`/`▶` week navigation (any number of
+  weeks), dated day tabs (`Lu 30`), and an `Azi` button.
+- The card header shows the date, an `azi` tag for today, and the group and
+  week. Each class takes two lines: time, subject, and a `[curs]`/`[sem]`/`[lab]`
+  tag, then room and teacher. Gaps of an hour or more show as `⏸ pauză 1h30`.
+  The running class is quoted and tagged `▶ acum`. Empty days show `Liber`.
+  The card has no emoji, so `/emoji` does not affect it.
+- The open day tab is marked `• Lu 30 •`. Buttons carry the week's Monday and
+  the day (`w:2026-11-30:0`), so the bot keeps no navigation state. Taps edit
+  the message.
 - `/orar` opens today while classes remain, otherwise the next day with
   classes, scanning up to two weeks.
 - Old reply-keyboard labels open `/orar` and refresh the keyboard.

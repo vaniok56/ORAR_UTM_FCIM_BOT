@@ -12,7 +12,6 @@ import handlers.db as db
 from functions import print_day, print_next_course, button_grid, build_bot_kb, send_logs, get_next_course_time, is_rate_limited, format_id, get_version, write_groups_to_json, get_local_schedule_versions, reminder_eligible, group_has_courses, next_course_date, week_view_days, last_course_end, week_view_text, week_view_keyboard
 import version_watch
 write_groups_to_json()
-from functions import current_pair_index
 from functions import emoji_preview, format_hours
 from dynamic_group_lists import years, group_list, specialties
 
@@ -325,9 +324,17 @@ def _orar_week_offset(target_date, now):
     return (target_monday - monday).days // 7
 
 
-def _orar_date(now, week_offset, day):
-    monday = now.date() - datetime.timedelta(days=now.weekday())
-    return monday + datetime.timedelta(days=7 * week_offset + day)
+def _orar_date(now, data):
+    """Target date from callback data "w:YYYY-MM-DD:day" (a Monday) or "w:today"."""
+    if data == "w:today":
+        today = now.date()
+        # Sunday has no tab, so "today" opens the coming Monday.
+        return today + datetime.timedelta(days=1) if today.weekday() == 6 else today
+    _, monday, day = data.split(":")
+    monday = datetime.date.fromisoformat(monday)
+    if monday.weekday() != 0:
+        raise ValueError(f"not a Monday: {monday}")
+    return monday + datetime.timedelta(days=int(day))
 
 
 def _orar_render(user, lang, target_date, now):
@@ -341,16 +348,12 @@ def _orar_render(user, lang, target_date, now):
     if day not in days:
         day = 0
         target_date = target_date - datetime.timedelta(days=target_date.weekday())
-    week_offset = _orar_week_offset(target_date, now)
-    now_pair = current_pair_index(now) if target_date == now.date() else None
     text = week_view_text(
-        target_date, week_offset, group, subgroup, lang, now_pair,
-        study_year=year, emoji=bool(user.get("emoji")),
+        target_date, _orar_week_offset(target_date, now), group, subgroup, lang, now,
+        study_year=year,
     )
-    buttons = week_view_keyboard(
-        lang, week_offset, days, day, now.date()
-    )
-    return text, buttons
+    monday = target_date - datetime.timedelta(days=day)
+    return text, week_view_keyboard(lang, monday, days, day)
 
 
 def _orar_payload(SENDER, lang, now=None):
@@ -362,12 +365,12 @@ def _orar_payload(SENDER, lang, now=None):
     return _orar_render(user, lang, target, now)
 
 
-def _orar_callback_payload(SENDER, lang, week_offset, day, now=None):
+def _orar_callback_payload(SENDER, lang, data, now=None):
     now = now or datetime.datetime.now(moldova_tz)
     user = _orar_user(SENDER)
     if not user:
         raise OrarNoGroup
-    target = _orar_date(now, week_offset, day)
+    target = _orar_date(now, data)
     return _orar_render(user, lang, target, now)
 
 #/language
@@ -664,17 +667,14 @@ async def orar_command(event):
         )
 
 
-@client.on(events.CallbackQuery(pattern=rb"^wv:[01]:[0-5]$"))
+@client.on(events.CallbackQuery(pattern=rb"^w:(?:\d{4}-\d{2}-\d{2}:[0-5]|today)$"))
 async def week_view_callback(event):
     SENDER, lang = await _get_sender_id_and_lang(event)
     if is_rate_limited(SENDER):
         await event.answer()
         return
-    _, week_offset, day = event.data.decode().split(":")
     try:
-        text, buttons = _orar_callback_payload(
-            SENDER, lang, int(week_offset), int(day)
-        )
+        text, buttons = _orar_callback_payload(SENDER, lang, event.data.decode())
         try:
             await event.edit(text, parse_mode="HTML", buttons=buttons)
         except MessageNotModifiedError:
