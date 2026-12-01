@@ -119,7 +119,8 @@ class EmojiSettingTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("c. Algebra liniară și geometria analitică", off)
             self.assertIn("🏫 3-3", on)
             self.assertIn("202", off)
-            self.assertIn("2) lab. CDE 0.5 gr.", off)
+            self.assertIn("2) CDE", off)
+            self.assertIn("lab. 0.5 gr.", off)
             self.assertNotIn("🌗", on)
             self.assertEqual(on.count("lab. 0.5 gr."), 1)
             self.assertEqual(on.count("<b>"), 3)
@@ -234,7 +235,9 @@ class EmojiSettingTests(unittest.IsolatedAsyncioTestCase):
                     self.runtime.print_next_course(1, "SAMPLE", 0, 1, 0, "en", emoji=enabled),
                 ):
                     self.assertEqual("📖" in output, enabled)
-                    self.assertIn(raw if not enabled else "Matematică", output)
+                    self.assertIn("Matematică", output)
+                    self.assertIn("101", output)
+                    self.assertIn("Exemplu A.", output)
             # The reminder was prepared earlier; reread preference at delivery.
             self.user['emoji'] = 0
             with patch.object(self.db, "get_user_emoji") as separate_read:

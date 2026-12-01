@@ -39,7 +39,10 @@ class CourseClassificationTests(unittest.TestCase):
                 self.assertIn("🌕 lab. AM", output)
                 self.assertNotIn("📖", output)
                 self.assertNotIn("🎙️", output)
-            self.assertEqual(format_course(raw, {raw: item}, emoji=False), escape(raw))
+            plain = format_course(raw, {raw: item}, emoji=False)
+            self.assertEqual(plain.splitlines()[-2:], ["101", "Exemplu A."])
+            for glyph in ("🎙️", "📖", "🌕", "🏫", "🧑‍🏫"):
+                self.assertNotIn(glyph, plain)
         combined = "1) c. AM\nExemplu A.\n101\n2) sem. AM\nExemplu B.\n102"
         output = format_course(combined, {combined: classify(combined)})
         self.assertIn("🎙️ 1) c. AM", output)

@@ -249,8 +249,6 @@ def classify(raw):
 
 def format_course(raw, classifications, subgroup=None, is_even=None, *, emoji=True,
                   subject_bold=False):
-    if not emoji:
-        return escape(str(raw))
     item = classifications.get(str(raw))
     if not item or item["status"] != "classified":
         return escape(str(raw))
@@ -274,16 +272,24 @@ def format_course(raw, classifications, subgroup=None, is_even=None, *, emoji=Tr
                            entry.get("lab_source_line", str(raw)))
         lab_label = marker.group(1) if marker else "Lab."
         if entry.get("lab") == "0.5":
-            lines.append(f"{half_glyph(entry_index)} {lab_label} 0.5 gr.")
+            marker_text = f"{lab_label} 0.5 gr."
+            if emoji:
+                marker_text = f"{half_glyph(entry_index)} {marker_text}"
+            lines.append(marker_text)
         # Lab markers stay unchanged; only explicit lecture prefixes use a mic.
         lecture = not entry.get("lab") and re.match(r"(?i)^(?:[12]\)\s*)?c\.(?:\s|$)", entry["subject"])
         if entry.get("lab") == "whole":
-            subject_line = "🌕 " + lab_label + " " + escape(entry["subject"])
+            subject_line = lab_label + " " + escape(entry["subject"])
+            if emoji:
+                subject_line = "🌕 " + subject_line
         else:
-            subject_line = ("🎙️ " if lecture else "📖 ") + escape(entry["subject"])
+            prefix = ("🎙️ " if lecture else "📖 ") if emoji else ""
+            subject_line = prefix + escape(entry["subject"])
         lines.append(f"<b>{subject_line}</b>" if subject_bold else subject_line)
-        lines += ["🏫 " + escape(room) for room in entry["rooms"]]
-        lines += ["🧑‍🏫 " + escape(name) for name in entry["teachers"]]
+        room_prefix = "🏫 " if emoji else ""
+        teacher_prefix = "🧑‍🏫 " if emoji else ""
+        lines += [room_prefix + escape(room) for room in entry["rooms"]]
+        lines += [teacher_prefix + escape(name) for name in entry["teachers"]]
         return "\n".join(lines)
 
     return "\n\n".join(render(entry, index)
