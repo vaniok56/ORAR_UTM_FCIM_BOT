@@ -24,29 +24,19 @@ from course_classification import (
 
 
 class CourseClassificationTests(unittest.TestCase):
-    def test_lecture_uses_microphone_and_keeps_prefix_other_classes_keep_books(self):
-        from html import escape
-        for subject, glyph in (("c. Matematică", "🎙️"), ("sem. Matematică", "📖"),
-                               ("AM", "📖"), ("lab. AM", "🌕")):
+    def test_prefixes_are_kept_and_no_emoji_are_added(self):
+        for subject in ("c. Matematică", "sem. Matematică", "AM", "lab. AM"):
             raw = f"{subject}\nExemplu A.\n101"
             item = classify(raw)
             self.assertEqual(item["status"], "classified")
             output = format_course(raw, {raw: item})
-            self.assertIn(glyph, output)
-            if not subject.startswith("lab."):
-                self.assertIn(subject, output)
-            else:
-                self.assertIn("🌕 lab. AM", output)
-                self.assertNotIn("📖", output)
-                self.assertNotIn("🎙️", output)
-            plain = format_course(raw, {raw: item}, emoji=False)
-            self.assertEqual(plain.splitlines()[-2:], ["101", "Exemplu A."])
+            self.assertIn(subject, output)
             for glyph in ("🎙️", "📖", "🌕", "🏫", "🧑‍🏫"):
-                self.assertNotIn(glyph, plain)
+                self.assertNotIn(glyph, output)
         combined = "1) c. AM\nExemplu A.\n101\n2) sem. AM\nExemplu B.\n102"
         output = format_course(combined, {combined: classify(combined)})
-        self.assertIn("🎙️ 1) c. AM", output)
-        self.assertIn("📖 2) sem. AM", output)
+        self.assertIn("1) c. AM", output)
+        self.assertIn("2) sem. AM", output)
         unknown = "c. ambiguous"
         self.assertEqual(format_course(unknown, {unknown: classify(unknown)}), unknown)
 
@@ -96,7 +86,9 @@ class CourseClassificationTests(unittest.TestCase):
         self.assertEqual(item["teachers"], ["Poștaru A.", "Zaica M."])
         self.assertEqual(item["rooms"], ["113"])
         self.assertEqual(item["subject"], "DAS")
-        self.assertEqual(format_course(raw, {raw: item}).count("🧑‍🏫"), 2)
+        output = format_course(raw, {raw: item})
+        self.assertEqual(output.count("Poștaru A."), 1)
+        self.assertEqual(output.count("Zaica M."), 1)
 
     def test_room_before_teachers_and_multiroom(self):
         english = classify("L. Engleză\n107/601\nTintiuc C.\nPușcașu A.")
@@ -126,7 +118,7 @@ class CourseClassificationTests(unittest.TestCase):
     def test_ambiguous_subgroups_keep_all_lines(self):
         raw = "1) lab. 0.5 gr ASR\nSeniușin A.\n114\n2) lab. 0.5 gr IP\nSpatari A.\n224"
         self.assertEqual(classify(raw)["status"], "classified")
-        self.assertEqual(format_course(raw, {raw: classify(raw)}).count("📖"), 2)
+        self.assertEqual(format_course(raw, {raw: classify(raw)}).count("lab. 0.5 gr."), 2)
         self.assertEqual(classify(select_subgroup(raw, 1))["status"], "classified")
         self.assertEqual(classify(select_subgroup(raw, 2))["status"], "classified")
         self.assertEqual(select_subgroup("lab. 0.5 gr.\nRC\nBonta E.\n114", 2), "")
@@ -291,7 +283,7 @@ class CourseClassificationTests(unittest.TestCase):
                 rendered = format_course(raw, {raw: item})
                 self.assertNotIn("Verify teacher name", rendered)
                 self.assertEqual(rendered, "\n".join(
-                    [f"📖 {subject}"] + [f"🏫 {room}"] + [f"🧑‍🏫 {name}" for name in teachers]))
+                    [subject, room] + teachers))
                 with tempfile.TemporaryDirectory() as directory:
                     xlsx = Path(directory) / "orar.xlsx"
                     xlsx.write_bytes(b"test schedule")
@@ -357,28 +349,22 @@ class HalfLabTests(unittest.TestCase):
                 self.assertNotIn("0.5", item["subject"])
                 self.assertTrue(item["teachers"] and item["rooms"])
 
-    def test_glyph_marks_the_subgroup_a_class_is_for(self):
+    def test_half_lab_marker_is_kept_for_every_subgroup(self):
         raw, _ = self.SHAPES[0]
         labels = {raw: classify(raw)}
-        # 🌗 is subgroup 1, 🌓 is subgroup 2, and a selected subgroup is constant.
-        self.assertTrue(format_course(raw, labels, 1, False).startswith("🌗 Lab. 0.5 gr.\n📖 IoT"))
-        self.assertTrue(format_course(raw, labels, 1, True).startswith("🌗 Lab. 0.5 gr."))
-        self.assertTrue(format_course(raw, labels, 2, False).startswith("🌓 Lab. 0.5 gr."))
-        self.assertTrue(format_course(raw, labels, 2, True).startswith("🌓 Lab. 0.5 gr."))
-        # Combined view: single class belongs to half 1 on ISO-even weeks, half 2 on ISO-odd.
-        self.assertTrue(format_course(raw, labels, 0, False).startswith("🌗 Lab. 0.5 gr."))
-        self.assertTrue(format_course(raw, labels, 0, True).startswith("🌓 Lab. 0.5 gr."))
-        self.assertTrue(format_course(raw, labels).startswith("🌗 Lab. 0.5 gr."))
+        for subgroup in (0, 1, 2):
+            for is_even in (False, True):
+                rendered = format_course(raw, labels, subgroup, is_even)
+                self.assertTrue(rendered.startswith("Lab. 0.5 gr.\nIoT"), rendered)
+                self.assertNotIn("🌗", rendered)
+                self.assertNotIn("🌓", rendered)
 
-    def test_numbered_pair_glyphs_follow_the_week_in_the_combined_view(self):
+    def test_numbered_half_labs_keep_both_entries(self):
         raw = "1) lab. 0.5 gr ASR\nSeniușin A.\n114\n2) lab. 0.5 gr IP\nSpatari A.\n224"
-        labels = {raw: classify(raw)}
-        odd = format_course(raw, labels, 0, False)
-        even = format_course(raw, labels, 0, True)
-        self.assertIn("🌗 lab. 0.5 gr.\n📖 1) ASR", odd)
-        self.assertIn("🌓 lab. 0.5 gr.\n📖 2) IP", odd)
-        self.assertIn("🌓 lab. 0.5 gr.\n📖 1) ASR", even)
-        self.assertIn("🌗 lab. 0.5 gr.\n📖 2) IP", even)
+        rendered = format_course(raw, {raw: classify(raw)}, 0, False)
+        self.assertIn("1) ASR", rendered)
+        self.assertIn("2) IP", rendered)
+        self.assertEqual(rendered.count("lab. 0.5 gr."), 2)
 
     def test_attending_half_alternates_on_odd_iso_weeks(self):
         self.assertEqual(viewer_subgroup(1, False), 1)
@@ -399,7 +385,7 @@ class HalfLabTests(unittest.TestCase):
                 self.assertEqual([entry["subject"] for entry in item["entries"]], subjects)
                 self.assertTrue(all(entry.get("lab") == "0.5" for entry in item["entries"]))
                 rendered = format_course(raw, {raw: item}, 1, False)
-                self.assertEqual(rendered.count("🌗 lab. 0.5 gr."), 2)
+                self.assertEqual(rendered.count("lab. 0.5 gr."), 2)
 
     def test_marker_without_a_class_stays_raw(self):
         for raw in ("lab. 0.5 gr.", "1) lab. 0.5 gr."):
@@ -432,17 +418,17 @@ class WholeLabTests(unittest.TestCase):
                 self.assertNotIn("lab", item["subject"].casefold())
                 rendered = format_course(raw, {raw: item}, 1, False)
                 marker = "Lab." if raw.startswith("Lab.") else "lab."
-                self.assertTrue(rendered.startswith(f"🌕 {marker} {subject}\n"), rendered)
+                self.assertTrue(rendered.startswith(f"{marker} {subject}\n"), rendered)
+                self.assertNotIn("🌕", rendered)
                 self.assertNotIn("📖", rendered)
-                self.assertEqual(rendered.count("🌕"), 1)
 
-    def test_half_labs_keep_their_marker_and_phase(self):
+    def test_half_labs_keep_their_marker(self):
         for raw in ("Lab. 0.5 gr.\nIoT\nLitra D.\nA01", "lab. 0.5 gr. CDE\nLitra D.\nA03"):
             with self.subTest(raw=raw):
                 item = classify(raw)
                 self.assertEqual(item["lab"], "0.5")
                 marker = raw.split()[0]
-                self.assertTrue(format_course(raw, {raw: item}, 1, False).startswith(f"🌗 {marker} 0.5 gr."))
+                self.assertTrue(format_course(raw, {raw: item}, 1, False).startswith(f"{marker} 0.5 gr."))
 
     def test_lab_spelling_and_case_are_preserved(self):
         for marker in ("lab.", "Lab.", "LAB.", "lab"):
@@ -451,15 +437,15 @@ class WholeLabTests(unittest.TestCase):
                 item = classify(raw)
                 self.assertEqual(item["status"], "classified")
                 rendered = format_course(raw, {raw: item}, 2, False)
-                expected = f"🌓 {marker} 0.5 gr.\n📖 2) IP" if half else f"🌕 {marker} 2) IP"
+                expected = f"{marker} 0.5 gr.\n2) IP" if half else f"{marker} 2) IP"
                 self.assertTrue(rendered.startswith(expected + "\n"), rendered)
 
     def test_compact_source_marker_keeps_case_and_subject_is_html_escaped(self):
         for marker in ("lab.", "Lab.", "LAB."):
             raw = f"{marker}PAE\nExemplu A.\n101"
-            self.assertTrue(format_course(raw, {raw: classify(raw)}).startswith(f"🌕 {marker} PAE\n"))
+            self.assertTrue(format_course(raw, {raw: classify(raw)}).startswith(f"{marker} PAE\n"))
         raw = "lab. A&B\nExemplu A.\n101"
-        self.assertIn("🌕 lab. A&amp;B", format_course(raw, {raw: classify(raw)}))
+        self.assertIn("lab. A&amp;B", format_course(raw, {raw: classify(raw)}))
 
     def test_non_lab_subjects_get_no_moon(self):
         for raw in ("c. Programarea declarativă\nBumbu T.\n104",

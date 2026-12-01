@@ -189,8 +189,8 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
         for lang, label in {'ro': 'Web 🌐', 'ru': 'Web 🌐', 'en': 'Web 🌐'}.items():
             rows = scope['build_bot_kb'](lang)
             self.assertEqual([len(row) for row in rows], [3])
-            self.assertEqual(rows[0][0].button.text, get_text(lang, 'btn_orar'))
-            self.assertEqual(rows[0][1].text, 'SIMU📚')
+            self.assertEqual(rows[0][0].text, 'SIMU📚')
+            self.assertEqual(rows[0][1].button.text, get_text(lang, 'btn_orar'))
             self.assertEqual(rows[0][2].text, label)
             self.assertEqual(rows[0][2].type.url, 'https://fcim.utm.md/procesul-de-studii/orar')
         await self.poll(20)
@@ -225,9 +225,9 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
                 await handlers['group_callback'](event)
                 buttons = client.send_message.call_args_list[0].kwargs['buttons']
                 self.assertEqual([len(row) for row in buttons], [3])
-                self.assertEqual(buttons[0][1].text, 'SIMU📚')
-                self.assertEqual([buttons[0][0].button.text, buttons[0][1].text, buttons[0][2].text], [
-                    get_text(lang, 'btn_orar'), 'SIMU📚', get_text(lang, 'btn_web')])
+                self.assertEqual(buttons[0][0].text, 'SIMU📚')
+                self.assertEqual([buttons[0][0].text, buttons[0][1].button.text, buttons[0][2].text], [
+                    'SIMU📚', get_text(lang, 'btn_orar'), get_text(lang, 'btn_web')])
                 self.assertEqual(buttons[0][2].type.url, 'https://fcim.utm.md/procesul-de-studii/orar')
 
     async def test_outage_threshold_suppression_and_recovery(self):

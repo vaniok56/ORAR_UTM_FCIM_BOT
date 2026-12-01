@@ -7,7 +7,7 @@ from html import escape
 from telethon import Button, types
 import handlers.db as db
 import re
-from course_classification import classify, format_course, load_classifications, select_subgroup, viewer_subgroup
+from course_classification import classify, load_classifications, select_subgroup, viewer_subgroup
 from schedule_groups import extract_schedule_groups, normalize_schedule_version
 
 
@@ -112,7 +112,7 @@ hours =   [
     ["18.45-20.15"]
 ]
 
-from clock_emoji import clock_face, current_pair_index, pair_index_label
+
 
 
 #week days
@@ -132,7 +132,6 @@ cur_group = "TI-241" #initialise current group
 
 #cache
 day_row_start_cache = {}  #cache for row start by day name and schedule
-daily_schedule_cache = {}  #cache for daily schedules
 cell_value_cache = {}  #cache for cell values
 next_course_cache = {} #cache for next course
 orele_cache = {} #cache for hours
@@ -260,8 +259,8 @@ def simu_button():
 
 def build_bot_kb(lang):
     return [[
-        Button.text(get_text(lang, "btn_orar"), resize=True),
         simu_button(),
+        Button.text(get_text(lang, "btn_orar"), resize=True),
         types.KeyboardButton(get_text(lang, 'btn_web'), types.ButtonTypeSimpleWebView("https://fcim.utm.md/procesul-de-studii/orar")),
     ]]
 
@@ -284,13 +283,6 @@ def button_grid(buttons, butoane_rand):
     return grid
 
 #get daily schedule
-def print_day(week_day, cur_group, is_even, subgrupa, lang=DEFAULT_LANG, now_pair=None, *, study_year=None, emoji=True):
-    schedule, groups = get_schedule_and_groups(cur_group, study_year)
-    if cur_group not in groups:
-        return ""
-    col_gr = groups.index(cur_group) + schedule_column_start  # column with the selected group
-    return print_daily(schedule, is_even, col_gr, week_day, subgrupa, lang, now_pair, emoji=emoji)
-
 def get_daily_courses(schedule, is_even, col_gr, week_day, subgrupa):
     #subgrupa - 0/1/2
     try:
@@ -350,6 +342,8 @@ def get_daily_courses(schedule, is_even, col_gr, week_day, subgrupa):
             continue
         if isinstance(course, float) and np.isnan(course):
             continue
+        if not str(course).strip():
+            continue
         course = select_subgroup(course, subgrupa)
         if course:
             courses.append((i + 1, course))
@@ -361,31 +355,7 @@ def display_time(slot):
     return str(slot).replace(".", ":").replace("-", "–")
 
 
-def format_pair(index, course, classified, subgrupa, is_even, lang=DEFAULT_LANG, now_pair=None, *, emoji=True):
-    return get_text(
-        lang, "pair_format", index=pair_index_label(index, now_pair if emoji else None),
-        course=format_course(course, classified, subgrupa, is_even, emoji=emoji,
-                             subject_bold=True),
-        time=display_time(hours[index - 1][0]),
-    )
-
-
-def emoji_preview(lang, enabled):
-    from course_classification import classify
-    # Fixed illustrative subjects, never drawn from a user's selected group.
-    samples = ((1, "c. Algebra liniară și geometria analitică\nExemplu A.\n3-3"),
-               (2, "sem. ALGA\nExemplu A.\n101"),
-               (3, "2) lab. CDE 0.5 gr.\nExemplu B.\n202"))
-    text = get_text(lang, "emoji_on" if enabled else "emoji_off")
-    text += "\n\n" + get_text(lang, "emoji_description")
-    text += "\n" + get_text(lang, "emoji_example") + "\n"
-    for index, raw in samples:
-        text += format_pair(index, raw, {raw: classify(raw)}, 2,
-                            0, lang, 2, emoji=enabled)
-    return text
-
-
-def format_hours(lang=DEFAULT_LANG, *, emoji=True):
+def format_hours(lang=DEFAULT_LANG):
     text = "<b>" + get_text(lang, "hours_title") + "</b>"
     for i, hour in enumerate(hours):
         text += f"\n\n#{i + 1} · {display_time(hour[0])}"
@@ -393,42 +363,30 @@ def format_hours(lang=DEFAULT_LANG, *, emoji=True):
             continue
         duration = get_text(lang, "break_30" if i == 2 else "break_15")
         label = get_text(lang, "break_label", duration=duration)
-        if emoji:
-            label = ("🍽️ " if i == 2 else "☕ ") + label
+        label = ("🍽️ " if i == 2 else "☕ ") + label
         text += "\n" + label
     return text
 
 
-def print_daily(schedule, is_even, col_gr, week_day, subgrupa, lang=DEFAULT_LANG, now_pair=None, *, emoji=True):
-    # now_pair in the key keeps the hourglass out of cached text for other views.
-    cache_key = (id(schedule), is_even, col_gr, week_day, subgrupa, lang, now_pair, emoji)
-    if cache_key in daily_schedule_cache:
-        return daily_schedule_cache[cache_key]
-    classified = classifications_by_schedule.get(id(schedule), {})
-    result = "".join(
-        format_pair(index, course, classified, subgrupa, is_even, lang, now_pair, emoji=emoji)
-        for index, course in get_daily_courses(schedule, is_even, col_gr, week_day, subgrupa)
-    )
-    daily_schedule_cache[cache_key] = result
-    return result
-
-def print_next_course(week_day, cur_group, is_even, course_index, subgrupa, lang=DEFAULT_LANG, *, study_year=None, emoji=True):
+def print_next_course(week_day, cur_group, is_even, course_index, subgrupa, lang=DEFAULT_LANG, *, study_year=None):
     schedule, groups = get_schedule_and_groups(cur_group, study_year)
-    cache_key = (id(schedule), week_day, cur_group, is_even, course_index, subgrupa, lang, emoji)
+    cache_key = (id(schedule), week_day, cur_group, is_even, course_index, subgrupa, lang)
     if cache_key in next_course_cache:
         return next_course_cache[cache_key]
-    
+
     if cur_group in groups:
         col_gr = groups.index(cur_group) + schedule_column_start
+        classified = classifications_by_schedule.get(id(schedule), {})
         for index, course in get_daily_courses(schedule, is_even, col_gr, week_day, subgrupa):
             if index == course_index:
-                body = format_course(course, classifications_by_schedule.get(id(schedule), {}),
-                                     subgrupa, is_even, emoji=emoji)
-                clock = (clock_face(hours[index - 1][0]) + " ") if emoji else ""
-                result = f"\n<b>{body}</b>\n{get_text(lang, 'hour_label', time=hours[index - 1][0].replace('.', ':'), clock=clock)}"
+                item = classified.get(str(course)) or classify(course)
+                if item["status"] != "classified":
+                    result = escape(str(course))
+                else:
+                    result = format_class_block(index, course, classified, lang)
                 next_course_cache[cache_key] = result
                 return result
-    
+
     next_course_cache[cache_key] = ""
     return ""
 
@@ -492,6 +450,7 @@ def last_course_end(target_date, cur_group, subgrupa, study_year=None):
 # Optional "1)"/"2)" subgroup number, then an optional "c." / "sem." / "lab" type token.
 COURSE_PREFIX = re.compile(r"(?i)^(?:[12]\)\s*)?(?:(c|sem|lab)(?:\.\s*|\s+|$))?")
 COURSE_KIND_KEYS = {"c": "kind_lecture", "sem": "kind_seminar", "lab": "kind_lab"}
+HALF_LAB = re.compile(r"(?<!\d)0[.,]5\s*gr", re.IGNORECASE)
 WEEK_KEYS = {-1: "schedule_previous_week", 0: "schedule_current_week", 1: "schedule_next_week"}
 
 
@@ -506,30 +465,101 @@ def clock_text(minutes):
 
 
 def course_blocks(raw, classified):
-    """(subject, kind_key, details) for each class in one schedule cell."""
+    """Subject, type, rooms, teachers for every class in one schedule cell."""
     item = classified.get(str(raw)) or classify(raw)
     if item["status"] == "classified":
-        entries = [(entry["subject"], entry["rooms"] + entry["teachers"], entry.get("lab"))
-                   for entry in item.get("entries", [item])]
+        source = [(entry["subject"], entry.get("rooms", []), entry.get("teachers", []),
+                   entry.get("lab"), []) for entry in item.get("entries", [item])]
     else:
         # ponytail: unparsed cells show line 1 as subject, the rest as details.
         lines = [line.strip() for line in str(raw).splitlines() if line.strip()]
-        entries = [(lines[0], lines[1:], None)]
+        source = [(lines[0], [], [], None, lines[1:])]
     blocks = []
-    for subject, details, lab in entries:
+    for subject, rooms, teachers, lab, extra in source:
+        half_lab = lab == "0.5" or bool(HALF_LAB.search(subject))
         prefix = COURSE_PREFIX.match(subject)
-        kind = "lab" if lab else (prefix.group(1) or "").lower()
+        kind = "lab" if lab else (prefix.group(1) or "sem").lower()
         subject = " ".join(subject[prefix.end():].split()) or subject
-        blocks.append((subject, COURSE_KIND_KEYS.get(kind), details))
+        blocks.append({
+            "subject": subject,
+            "kind": kind,
+            "rooms": rooms,
+            "teachers": teachers,
+            "extra": extra,
+            "lab": "0.5" if half_lab else lab,
+        })
     return blocks
+
+
+def course_tag(block, lang):
+    if block["lab"] == "0.5":
+        return get_text(lang, "kind_lab_half")
+    return get_text(lang, COURSE_KIND_KEYS[block["kind"]])
+
+
+def course_details(block):
+    parts = []
+    if block["rooms"]:
+        parts.append(" / ".join(escape(room) for room in block["rooms"]))
+    if block["teachers"]:
+        parts.append(" / ".join(escape(name) for name in block["teachers"]))
+    if block["extra"]:
+        parts.append(" / ".join(escape(line) for line in block["extra"]))
+    return " · ".join(parts)
+
+
+def format_class_block(index, raw, classified, lang, *, running=False):
+    start, end = slot_minutes(hours[index - 1][0])
+    blocks = course_blocks(raw, classified)
+    time_label = f"#{index} {clock_text(start)}–{clock_text(end)}"
+    time_line = f"<code>{time_label}</code>"
+    if running:
+        time_line += " " + get_text(lang, "tag_now")
+    lines = [time_line]
+    if len(blocks) == 1:
+        block = blocks[0]
+        lines.append(
+            f"<code>│</code> {course_tag(block, lang)} <b>{escape(block['subject'])}</b>"
+        )
+        details = course_details(block)
+        if details:
+            lines.append("<code>└</code> " + details)
+    else:
+        for number, block in enumerate(blocks, 1):
+            lines.append(
+                f"<code>│</code> {course_tag(block, lang)} <b>{number}) {escape(block['subject'])}</b>"
+            )
+            details = course_details(block)
+            if details:
+                lines.append("<code>└</code> " + details)
+    text = "\n".join(lines)
+    return f"<blockquote>{text}</blockquote>" if running else text
 
 
 def gap_text(minutes):
     return f"{minutes // 60}h{minutes % 60:02d}" if minutes % 60 else f"{minutes // 60}h"
 
 
-def week_view_text(target_date, week_offset, cur_group, subgrupa, lang, now=None, *, study_year=None):
-    """Day card: header, then two lines per class, long breaks and the running class."""
+def week_view_header(target_date, week_offset, lang, now=None):
+    title = f"<b>{get_week_days(lang)[target_date.weekday()]}, {target_date:%d.%m}</b>"
+    if now is not None and now.date() == target_date:
+        title += " " + get_text(lang, "tag_today")
+    parts = []
+    if week_offset in WEEK_KEYS:
+        parts.append(get_text(lang, WEEK_KEYS[week_offset]))
+    else:
+        monday = target_date - datetime.timedelta(days=target_date.weekday())
+        sunday = monday + datetime.timedelta(days=6)
+        parts.append(f"{monday:%d.%m} – {sunday:%d.%m}")
+    parity_key = ("week_parity_even" if target_date.isocalendar().week % 2 == 0
+                  else "week_parity_odd")
+    parts.append(get_text(lang, parity_key))
+    return f"{title}\n<i>{' · '.join(parts)}</i>"
+
+
+def week_view_text(target_date, week_offset, cur_group, subgrupa, lang, now=None, *,
+                   study_year=None, include_header=True):
+    """Day card: optional header, class blocks, long breaks and the running class."""
     schedule, groups = get_schedule_and_groups(cur_group, study_year)
     col_gr = groups.index(cur_group) + schedule_column_start
     courses = get_daily_courses(schedule, target_date.isocalendar().week % 2, col_gr,
@@ -538,13 +568,9 @@ def week_view_text(target_date, week_offset, cur_group, subgrupa, lang, now=None
     is_today = now is not None and now.date() == target_date
     now_minutes = now.hour * 60 + now.minute if is_today else -1
 
-    title = f"<b>{get_week_days(lang)[target_date.weekday()]}, {target_date:%d.%m}</b>"
-    if is_today:
-        title += " " + get_text(lang, "tag_today")
-    subtitle = escape(cur_group)
-    if week_offset in WEEK_KEYS:
-        subtitle += " · " + get_text(lang, WEEK_KEYS[week_offset])
-    parts = [f"{title}\n<i>{subtitle}</i>"]
+    parts = []
+    if include_header:
+        parts.append(week_view_header(target_date, week_offset, lang, now))
     if not courses:
         parts.append(get_text(lang, "schedule_no_pairs"))
 
@@ -554,39 +580,47 @@ def week_view_text(target_date, week_offset, cur_group, subgrupa, lang, now=None
         if previous_end is not None and start - previous_end >= 60:
             parts.append(get_text(lang, "schedule_gap", duration=gap_text(start - previous_end)))
         previous_end = end
-        blocks = course_blocks(raw, classified)
-        for number, (subject, kind, details) in enumerate(blocks, 1):
-            label = f"{number}) {subject}" if len(blocks) > 1 else subject
-            line = f"<code>{clock_text(start)}–{clock_text(end)}</code> <b>{escape(label)}</b>"
-            if kind:
-                line += " " + get_text(lang, kind)
-            running = start <= now_minutes < end
-            if running:
-                line += " " + get_text(lang, "tag_now")
-            if details:
-                line += "\n└ " + " · ".join(escape(detail) for detail in details)
-            parts.append(f"<blockquote>{line}</blockquote>" if running else line)
-    return "\n\n".join(parts)
+        running = start <= now_minutes < end
+        parts.append(format_class_block(index, raw, classified, lang,
+                                        running=running))
+    text = "\n\n".join(parts)
+    return text.replace("</blockquote>\n\n", "</blockquote>\n")
 
 
-def week_view_keyboard(lang, monday, days, selected_day):
-    """Rows: ◀ week ▶ / day tabs / Azi. Callback data carries the Monday date, so no saved state."""
+def week_view_keyboard(lang, monday, days, selected_day, today=None, header_id=None):
+    """Rows: « week » / day tabs / Azi. Callback data carries Monday and the header message."""
+    suffix = f":{header_id}" if header_id is not None else ""
+
     def button(text, week_monday, day):
-        return Button.inline(text, data=f"w:{week_monday.isoformat()}:{day}".encode())
+        return Button.inline(
+            text, data=f"w:{week_monday.isoformat()}:{day}{suffix}".encode()
+        )
 
     week = datetime.timedelta(days=7)
     last_day = monday + datetime.timedelta(days=days[-1])
+    if monday.year != last_day.year:
+        week_range = f"{monday:%d.%m.%y}–{last_day:%d.%m.%y}"
+    elif monday.month == last_day.month:
+        week_range = f"{monday.day}–{last_day:%d.%m}"
+    else:
+        week_range = f"{monday:%d.%m}–{last_day.day}.{last_day:%m}"
     labels = get_week_days_short(lang)
     day_row = []
     for day in days:
-        label = f"{labels[day]} {(monday + datetime.timedelta(days=day)).day}"
-        day_row.append(button(f"• {label} •" if day == selected_day else label, monday, day))
+        date = monday + datetime.timedelta(days=day)
+        label = f"{labels[day]} {date.day}"
+        if day == selected_day:
+            label = f"›{label}"
+        if date == today:
+            label = f"{label} •"
+        day_row.append(button(label, monday, day))
     return [
-        [button("◀", monday - week, selected_day),
-         button(f"{monday:%d.%m} – {last_day:%d.%m}", monday, selected_day),
-         button("▶", monday + week, selected_day)],
+        [button("«", monday - week, selected_day),
+         button(week_range, monday, selected_day),
+         button("»", monday + week, selected_day)],
         day_row,
-        [Button.inline(get_text(lang, "btn_today_short"), data=b"w:today")],
+        [Button.inline(get_text(lang, "btn_today_short"),
+                       data=f"w:today{suffix}".encode())],
     ]
 
 def get_next_course_time(now=None, after=None):
@@ -805,7 +839,7 @@ def load_schedule_file(file_path):
 
 
 def clear_schedule_caches():
-    for cache in (day_row_start_cache, daily_schedule_cache, cell_value_cache,
+    for cache in (day_row_start_cache, cell_value_cache,
                   next_course_cache, orele_cache,
                   schedule_groups_cache, daily_courses_cache, merged_cell_ranges):
         cache.clear()

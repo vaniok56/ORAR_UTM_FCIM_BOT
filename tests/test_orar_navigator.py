@@ -120,32 +120,48 @@ class ScheduleHelperTests(unittest.TestCase):
     def test_keyboard_has_week_arrows_day_tabs_and_today(self):
         rows = self.functions.week_view_keyboard(
             "ro", datetime.date(2026, 11, 30), [0, 1, 2, 3, 4], 2,
+            today=datetime.date(2026, 12, 1),
         )
-        self.assertEqual([button.text for button in rows[0]], ["◀", "30.11 – 04.12", "▶"])
-        self.assertEqual([button.data for button in rows[0]],
+        self.assertEqual([button.text for button in rows[0]],
+                         ["«", "30.11–4.12", "»"])
+        self.assertEqual([button.type.data for button in rows[0]],
                          [b"w:2026-11-23:2", b"w:2026-11-30:2", b"w:2026-12-07:2"])
         self.assertEqual([button.text for button in rows[1]],
-                         ["Lu 30", "Ma 1", "• Mi 2 •", "Jo 3", "Vi 4"])
-        self.assertEqual(rows[1][0].data, b"w:2026-11-30:0")
-        self.assertEqual([(button.text, button.data) for button in rows[2]],
+                         ["Lu 30", "Ma 1 •", "›Mi 2", "Jo 3", "Vi 4"])
+        self.assertEqual(rows[1][0].type.data, b"w:2026-11-30:0")
+        self.assertEqual([(button.text, button.type.data) for button in rows[2]],
                          [("Azi", b"w:today")])
 
         rows = self.functions.week_view_keyboard(
             "ro", datetime.date(2026, 11, 30), [0, 1, 2, 3, 4, 5], 5,
+            today=datetime.date(2026, 11, 30),
         )
-        self.assertEqual(rows[0][1].text, "30.11 – 05.12")
-        self.assertEqual(rows[1][5].text, "• Sâ 5 •")
+        self.assertEqual(rows[0][1].text, "30.11–5.12")
+        self.assertEqual(rows[1][5].text, "›Sâ 5")
+
+        rows = self.functions.week_view_keyboard(
+            "ro", datetime.date(2026, 11, 30), [0, 1, 2, 3, 4], 1,
+            today=datetime.date(2026, 12, 1),
+        )
+        self.assertEqual(rows[1][1].text, "›Ma 1 •")
+
+        rows = self.functions.week_view_keyboard(
+            "ro", datetime.date(2026, 11, 30), [0, 1, 2, 3, 4], 1,
+            today=datetime.date(2026, 12, 1), header_id=77,
+        )
+        self.assertEqual(rows[0][1].type.data, b"w:2026-11-30:1:77")
+        self.assertEqual(rows[2][0].type.data, b"w:today:77")
 
     def test_header_marks_today_and_names_the_week(self):
         text = self.day_text([], datetime.date(2026, 12, 1),
                              datetime.datetime(2026, 12, 1, 10, 0))
         self.assertTrue(text.startswith(
-            "<b>Marți, 01.12</b> · azi\n<i>SAMPLE · Săptămâna curentă</i>"))
+            "<b>Marți, 01.12</b> · azi\n<i>Săptămâna curentă · Impară</i>"))
         text = self.day_text([], datetime.date(2026, 12, 7), offset=1)
         self.assertTrue(text.startswith(
-            "<b>Luni, 07.12</b>\n<i>SAMPLE · Săptămâna viitoare</i>"))
+            "<b>Luni, 07.12</b>\n<i>Săptămâna viitoare · Pară</i>"))
         text = self.day_text([], datetime.date(2026, 12, 14), offset=2)
-        self.assertIn("<i>SAMPLE</i>", text)
+        self.assertIn("<i>14.12 – 20.12 · Impară</i>", text)
 
     def test_pairs_have_tags_details_breaks_and_now_marker(self):
         courses = [
@@ -155,17 +171,18 @@ class ScheduleHelperTests(unittest.TestCase):
         ]
         text = self.day_text(courses, datetime.date(2026, 11, 30),
                              datetime.datetime(2026, 11, 30, 10, 0))
-        self.assertIn("<code>08:00–09:30</code> <b>Programare Web</b> [curs]\n└ 3-101 · Popa A.", text)
-        self.assertIn("<blockquote><code>09:45–11:15</code> <b>Programare Web</b> [sem] ▶ acum"
-                      "\n└ 412 · Popa A.</blockquote>", text)
-        self.assertIn("⏸ pauză 4h", text)
-        self.assertIn("<code>15:15–16:45</code> <b>Baze de date</b> [lab]", text)
-        self.assertEqual(text.count("▶ acum"), 1)
-        # The 30-minute lunch break is not a gap; 1h30 is.
+        self.assertIn("<code>#1 08:00–09:30</code>\n<code>│</code> 🎙️ <b>Programare Web</b>", text)
+        self.assertIn("<blockquote><code>#2 09:45–11:15</code> → acum\n<code>│</code> 📖 <b>Programare Web</b>"
+                      "\n<code>└</code> 412 · Popa A.</blockquote>\n⏸ pauză 4h", text)
+        self.assertIn("<code>#5 15:15–16:45</code>\n<code>│</code> 🌕 <b>Baze de date</b>", text)
+        self.assertEqual(text.count("→ acum"), 1)
+        # No blank line after the running class.
+        self.assertNotIn("</blockquote>\n\n", text)
+        # The 30-minute lunch break is not a gap; two hours is.
         self.assertNotIn("pauză", self.day_text([(3, "x"), (4, "y")]))
-        self.assertIn("⏸ pauză 1h30", self.day_text([(1, "x"), (3, "y")]))
+        self.assertIn("⏸ pauză 2h", self.day_text([(1, "x"), (3, "y")]))
         # Other days never get the marker.
-        self.assertNotIn("▶", self.day_text(courses, datetime.date(2026, 12, 1),
+        self.assertNotIn("→ acum", self.day_text(courses, datetime.date(2026, 12, 1),
                                             datetime.datetime(2026, 11, 30, 10, 0)))
 
     def test_empty_day_text_in_all_languages(self):
@@ -187,9 +204,9 @@ class ScheduleHelperTests(unittest.TestCase):
             with self.subTest(lang=lang):
                 rows = self.functions.build_bot_kb(lang)
                 self.assertEqual([len(row) for row in rows], [3])
-                self.assertEqual(rows[0][0].button.text,
+                self.assertEqual(rows[0][0].text, "SIMU📚")
+                self.assertEqual(rows[0][1].button.text,
                                  self.functions.get_text(lang, "btn_orar"))
-                self.assertEqual(rows[0][1].text, "SIMU📚")
                 self.assertEqual(rows[0][2].type.url,
                                  "https://fcim.utm.md/procesul-de-studii/orar")
 
@@ -208,8 +225,10 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
         self.supported_langs = SUPPORTED_LANGS
         self.types = types
         self.message_not_modified = MessageNotModifiedError
-        self.user = {"group_n": "SAMPLE", "subgrupa": 0, "year_s": 1, "emoji": 1}
+        self.user = {"group_n": "SAMPLE", "subgrupa": 0, "year_s": 1}
         self.scope = self.load_scripts()
+        self.scope["_orar_payload_real"] = self.scope["_orar_payload"]
+        self.scope["_orar_callback_payload_real"] = self.scope["_orar_callback_payload"]
         self.scope["_orar_payload"] = Mock()
         self.scope["_orar_callback_payload"] = Mock()
 
@@ -229,6 +248,7 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
             "last_course_end": Mock(return_value=None),
             "next_course_date": Mock(return_value=None),
             "week_view_days": Mock(return_value=[0, 1, 2, 3, 4]),
+            "week_view_header": self.functions.week_view_header,
             "week_view_text": self.functions.week_view_text,
             "week_view_keyboard": self.functions.week_view_keyboard,
             "db": SimpleNamespace(get_user_for_delivery=Mock(return_value=self.user)),
@@ -242,6 +262,9 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
             "_get_sender_id_and_lang": AsyncMock(return_value=(42, "ro")),
             "send_logs": Mock(),
             "MessageNotModifiedError": self.message_not_modified,
+            "ORAR_TEXTS": {
+                self.get_text(lang, "btn_orar") for lang in self.supported_langs
+            },
             "OLD_REPLY_TEXTS": {
                 self.get_text(lang, key)
                 for lang in self.supported_langs
@@ -339,12 +362,23 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
             self.scope["_orar_week_offset"](datetime.date(2026, 11, 23), now), -1)
         self.assertEqual(
             self.scope["_orar_date"](now, "w:2027-03-01:2"), datetime.date(2027, 3, 3))
-        self.assertEqual(self.scope["_orar_date"](now, "w:today"), datetime.date(2026, 12, 2))
-        sunday = datetime.datetime(2026, 12, 6, 10, 0)
-        self.assertEqual(self.scope["_orar_date"](sunday, "w:today"), datetime.date(2026, 12, 7))
         for data in ("w:2026-12-01:0", "w:2026-13-01:0"):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 self.scope["_orar_date"](now, data)
+
+    def test_azi_uses_default_date_and_old_callback_still_works(self):
+        now = datetime.datetime(2026, 12, 2, 10, 0)
+        render = Mock(return_value=("BODY", [["day"]]))
+        default = Mock(return_value=datetime.date(2026, 12, 3))
+        self.scope["_orar_render"] = render
+        self.scope["_orar_default_date"] = default
+        self.scope["_orar_callback_payload_real"](42, "ro", "w:today", now)
+        default.assert_called_once_with(self.user, now)
+        self.assertEqual(render.call_args.args[2], datetime.date(2026, 12, 3))
+
+        render.reset_mock()
+        self.scope["_orar_callback_payload_real"](42, "ro", "wv:1:2", now)
+        self.assertEqual(render.call_args.args[2], datetime.date(2026, 12, 9))
 
     def test_saturday_fallback_to_monday_when_target_week_has_no_tab(self):
         self.scope["week_view_days"].return_value = [0, 1, 2, 3, 4]
@@ -352,37 +386,63 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.functions, "get_schedule_and_groups",
                           return_value=(object(), ["SAMPLE"])), \
                 patch.object(self.functions, "get_daily_courses", return_value=[]):
-            text, buttons = self.scope["_orar_render"](
+            body, buttons = self.scope["_orar_render"](
                 self.user, "ro", datetime.date(2026, 12, 5), now,
             )
-            self.assertIn("<b>Luni, 30.11</b>", text)
-            self.assertEqual(buttons[1][0].text, "• Lu 30 •")
-            self.assertEqual(buttons[0][1].data, b"w:2026-11-30:0")
+            self.assertIn("<b>Luni, 30.11</b>", body)
+            self.assertIn("Liber", body)
+            self.assertEqual(buttons[1][0].text, "›Lu 30")
+            self.assertEqual(buttons[0][1].type.data, b"w:2026-11-30:0")
 
-            text, buttons = self.scope["_orar_render"](
+            body, buttons = self.scope["_orar_render"](
                 self.user, "ro", datetime.date(2026, 12, 12), now,
             )
-        self.assertIn("<b>Luni, 07.12</b>", text)
-        self.assertIn("Săptămâna viitoare", text)
+        self.assertIn("<b>Luni, 07.12</b>", body)
+        self.assertIn("Săptămâna viitoare", body)
 
-    async def test_orar_handler_sends_navigator(self):
-        self.scope["_orar_payload"].return_value = ("TEXT", [["day"], ["week"]])
+    async def test_orar_handler_sends_carrier_and_card(self):
+        self.scope["_orar_payload"].return_value = (
+            datetime.date(2026, 12, 1), "BODY", [["day"], ["week"]],
+        )
         await self.scope["orar_command"](SimpleNamespace(raw_text="/orar"))
-        self.scope["client"].send_message.assert_awaited_once_with(
-            42, "TEXT", parse_mode="HTML", buttons=[["day"], ["week"]],
+        calls = self.scope["client"].send_message.await_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].args, (42, "SAMPLE · fără subgrupă · anul 1"))
+        self.assertTrue(calls[0].kwargs["silent"])
+        self.assertNotIn("buttons", calls[0].kwargs)
+        self.assertEqual(calls[1].args, (42, "BODY"))
+        self.assertEqual(calls[1].kwargs["buttons"], [["day"], ["week"]])
+        self.assertTrue(calls[1].kwargs["silent"])
+
+    async def test_orar_reply_button_refreshes_reply_keyboard(self):
+        self.scope["_orar_payload"].return_value = (
+            datetime.date(2026, 12, 1), "BODY", [["day"]],
+        )
+        event = SimpleNamespace(raw_text=self.get_text("ro", "btn_orar"))
+        await self.scope["orar_command"](event)
+        calls = self.scope["client"].send_message.await_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].args, (42, "SAMPLE · fără subgrupă · anul 1"))
+        self.assertTrue(calls[0].kwargs["silent"])
+        self.assertEqual(
+            [getattr(button, "button", button).text for button in calls[0].kwargs["buttons"][0]],
+            ["SIMU📚", "Orar 📅", "Web 🌐"],
         )
 
     async def test_old_reply_label_refreshes_reply_keyboard(self):
-        self.scope["_orar_payload"].return_value = ("TEXT", [["day"]])
+        self.scope["_orar_payload"].return_value = (
+            datetime.date(2026, 12, 1), "BODY", [["day"]],
+        )
         event = SimpleNamespace(raw_text=self.get_text("ro", "btn_today"))
         await self.scope["orar_command"](event)
         calls = self.scope["client"].send_message.await_args_list
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0].args, (42, "TEXT"))
-        self.assertEqual(calls[1].args, (42, self.get_text("ro", "keyboard_updated")))
+        self.assertEqual(calls[0].args, (42, "SAMPLE · fără subgrupă · anul 1"))
+        self.assertTrue(calls[0].kwargs["silent"])
+        self.assertEqual(calls[1].args, (42, "BODY"))
         self.assertEqual(
-            [getattr(button, "button", button).text for button in calls[1].kwargs["buttons"][0]],
-            ["Orar 📅", "SIMU📚", "Web 🌐"],
+            [getattr(button, "button", button).text for button in calls[0].kwargs["buttons"][0]],
+            ["SIMU📚", "Orar 📅", "Web 🌐"],
         )
 
     async def test_old_reply_label_error_attaches_reply_keyboard(self):
@@ -393,7 +453,7 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(call.args, (42, self.get_text("ro", "error_no_group")))
         self.assertEqual(
             [getattr(button, "button", button).text for button in call.kwargs["buttons"][0]],
-            ["Orar 📅", "SIMU📚", "Web 🌐"],
+            ["SIMU📚", "Orar 📅", "Web 🌐"],
         )
 
     async def test_orar_handler_has_three_distinct_error_replies(self):
@@ -416,17 +476,24 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.assertEqual(text, self.get_text("ro", key))
 
-    async def test_callback_edits_and_answers(self):
-        self.scope["_orar_callback_payload"].return_value = ("TEXT", [["day"]])
-        event = SimpleNamespace(data=b"w:2026-12-07:2", edit=AsyncMock(), answer=AsyncMock())
+    async def test_callback_edits_card(self):
+        self.scope["_orar_callback_payload"].return_value = (
+            datetime.date(2026, 12, 7), "BODY", [["day"]],
+        )
+        event = SimpleNamespace(data=b"w:2026-12-07:2",
+                                edit=AsyncMock(), answer=AsyncMock())
         await self.scope["week_view_callback"](event)
         event.edit.assert_awaited_once_with(
-            "TEXT", parse_mode="HTML", buttons=[["day"]],
+            "BODY", parse_mode="HTML", buttons=[["day"]],
         )
         event.answer.assert_awaited_once_with()
+        self.scope["client"].edit_message.assert_not_awaited()
+        self.scope["client"].send_message.assert_not_awaited()
 
     async def test_active_tap_swallows_message_not_modified(self):
-        self.scope["_orar_callback_payload"].return_value = ("TEXT", [["day"]])
+        self.scope["_orar_callback_payload"].return_value = (
+            datetime.date(2026, 11, 30), "BODY", [["day"]],
+        )
         event = SimpleNamespace(
             data=b"w:2026-11-30:2",
             edit=AsyncMock(side_effect=self.message_not_modified(request=object())),
@@ -434,6 +501,7 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.scope["week_view_callback"](event)
         event.answer.assert_awaited_once_with()
+        self.scope["client"].edit_message.assert_not_awaited()
 
     async def test_callback_errors_are_alerts(self):
         cases = (
@@ -499,7 +567,7 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [command.command for command in kwargs["commands"]],
             ["help", "contacts", "orar", "hours", "choose_gr", "choose_subgr",
-             "emoji", "notifon", "notifoff", "donations", "version",
+             "notifon", "notifoff", "donations", "version",
              "language", "admin_help"],
         )
         self.assertNotIn("today", [command.command for command in kwargs["commands"]])

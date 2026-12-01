@@ -12,7 +12,6 @@ for the latest changes and [RUN.md](RUN.md) for installation and upgrades.
 - [✨ Features](#-features)
   - [🎛️ Keyboard Buttons](#️-keyboard-buttons)
   - [🔔 Notifications](#-notifications)
-  - [Emoji display](#emoji-display)
 - [📖 Usage Guide](#-usage-guide)
   - [Getting Started](#getting-started)
   - [Common Commands](#common-commands)
@@ -28,8 +27,8 @@ Use these buttons to instantly access different parts of your schedule:
 
 <img src="imgs/orar-main-keyboard.png" alt="Main keyboard" width="450">
 
-- **Orar 📅** - Open the interactive schedule with day tabs and current/next week tabs.
 - **SIMU📚** - Quick access to the student portal.
+- **Orar 📅** - Open the interactive schedule with day tabs, `«`/`»` week navigation, and `Azi`.
 - **Web 🌐** - Open the web schedule.
 
 ### 🔔 Notifications
@@ -37,24 +36,23 @@ Use these buttons to instantly access different parts of your schedule:
 Enable notifications at the start or use the `/notifon` command to receive:
 
 - **Next class alert**: A notification around 15 minutes before your next class (according to your subgroup, if you chose one), showing:
-  - Class name
-  - Professor name
-  - Cabinet number
-  - Class times
+  - Pair number and time
+  - 🎙️/📖/🌕 icon and class name
+  - Cabinet and professor
 
-<img src="imgs/next_course.jpeg" alt="class" width="350">
+<img src="imgs/next_course.png" alt="class" width="350">
 
-- **Next day alert**: Around 20:00, the bot sends the schedule for the following day.
+- **Next day alert**: Around 20:00, the bot sends the following day's full card with the same day/week buttons. A fresh late start is skipped, and a restart after 20:00 sends nothing. A process that is already running still sends if it reaches the send point.
 
 Times use Europe/Chisinau. Each automatic batch is centered on its target time:
 the bot estimates its duration from the prepared recipient count and begins half
 that estimate early. Class batches follow class order. Arrivals vary, and if the
 calculated start has passed when preparation finishes or the bot starts, that
-batch is skipped. Both alert types
+class batch is skipped. A fresh late tomorrow start is skipped instead. Both alert types
 respect `/notifon` and `/notifoff`, and administrators can pause them with Holiday
 Mode. Recipients are snapshotted before waiting and checked again before sending;
-new opt-ins after the snapshot may miss that batch. Language and emoji settings
-are read again when each reminder is ready to send, including after a flood wait.
+new opt-ins after the snapshot may miss that batch. Language is read again when
+each reminder is ready to send, including after a flood wait.
 
 `src/bulk_delivery.py` sets the shared pacing target (`BULK_SEND_RATE`, default
 25 send starts/second) and the bulk concurrency limit (6). Normal replies share
@@ -63,18 +61,6 @@ campaigns also share it, but their scheduled time remains the start time. Rates
 above 30/s are allowed with a startup warning; Telegram flood waits and other
 delays can reduce actual throughput. Changing these constants requires a restart.
 
-<img src="imgs/next_day.jpeg" alt="schedule" width="400">
-
-### Emoji display
-
-Use `/emoji` to switch display mode. Its preview shows the current setting and
-updates when you press the toggle. The preference also applies to `/hours` and
-both reminder types, survives restarts, and does not change menu/status emojis.
-
-Existing users start OFF; new users default ON. With a matching classification
-sidecar, subjects, teachers, and rooms receive separate symbols. Lectures use 🎙️,
-seminars use 📖, and lab markers distinguish whole/half groups. Missing or uncertain
-classifications keep original text. You can switch back at any time.
 
 ## 📖 Usage Guide
 
@@ -83,7 +69,7 @@ classifications keep original text. You can switch back at any time.
 2. Select your group using `/choose_gr`
 3. Optionally select subgroup with `/choose_subgr`
 4. Enable notifications with `/notifon`
-5. Optionally switch language with `/language` or display mode with `/emoji`
+5. Optionally switch language with `/language`
 
 ### Common Commands
 
@@ -95,8 +81,8 @@ classifications keep original text. You can switch back at any time.
 - `/donations` - Donation information
 
 #### Schedule Commands
-- `/orar` - Interactive schedule with day tabs and current/next week tabs
-- `/hours` - Schedule of hours (class periods + breaks)
+- `/orar` - Interactive schedule with day tabs, `«`/`»` week navigation, `Azi`, and week parity (`Pară`/`Impară`). A static profile carrier (`group · subgroup · year`) carries the reply keyboard; the card below updates.
+- `/hours` - Schedule of hours (class periods + breaks, with break icons)
 
 The old `/today`, `/tomorrow`, `/curr_week`, and `/next_week` commands are
 removed. Old reply-keyboard labels still open `/orar`.
@@ -105,7 +91,6 @@ removed. Old reply-keyboard labels still open `/orar`.
 
 #### Settings Commands
 - `/language` - Choose Romanian, Russian, or English
-- `/emoji` - Preview and toggle schedule emoji display
 - `/choose_gr` - Select your group
 - `/choose_subgr` - Select your subgroup
 - `/notifon` - Turn on notifications

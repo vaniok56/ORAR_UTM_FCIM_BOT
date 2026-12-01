@@ -5,30 +5,34 @@ All notable changes to ORAR_UTM_FCIM_BOT will be documented in this file.
 ## [Unreleased]
 
 ### Added
-- Interactive `/orar` schedule with `◀`/`▶` week navigation (any number of
-  weeks), dated day tabs (`Lu 30`), and an `Azi` button.
-- The card header shows the date, an `azi` tag for today, and the group and
-  week. Each class takes two lines: time, subject, and a `[curs]`/`[sem]`/`[lab]`
-  tag, then room and teacher. Gaps of an hour or more show as `⏸ pauză 1h30`.
-  The running class is quoted and tagged `▶ acum`. Empty days show `Liber`.
-  The card has no emoji, so `/emoji` does not affect it.
-- The open day tab is marked `• Lu 30 •`. Buttons carry the week's Monday and
-  the day (`w:2026-11-30:0`), so the bot keeps no navigation state. Taps edit
-  the message.
-- `/orar` opens today while classes remain, otherwise the next day with
-  classes, scanning up to two weeks.
-- Old reply-keyboard labels open `/orar` and refresh the keyboard.
+- `/orar` time-first card: pair number and time, 🎙️/📖/🌕 icon,
+  subject, then room and teacher on one line.
+- Header shows week parity after the week name or date range: `Pară` / `Impară`.
+- `/orar` sends a static profile carrier (`group · subgroup · year`) before the card.
+  The carrier carries the reply keyboard and has no date, so it cannot go stale.
+  The full card below keeps its own header, without the group, and updates on tabs. Telegram does not allow
+  editing messages that carry reply keyboards.
+- `«`/`»` week navigation, dated day tabs, and `Azi`.
+- `Azi` opens today while a class remains, otherwise the next day with classes.
+- `⏸ pauză` gaps of an hour or more, `→ acum` for the running class, and `Liber`
+  for empty days.
+- Tomorrow reminder uses the full card and keyboard.
 
 ### Changed
-- Main reply keyboard is one row: Orar, SIMU, Web.
-- Pair headers use `#5 · 15:15–16:45`.
-- `/today`, `/tomorrow`, `/curr_week`, and `/next_week` are removed. The old
-  reply-keyboard labels still work.
-- Romanian weekday labels use corrected diacritics.
+- Course lines start with monospace `│`; detail lines start with monospace `└`.
+- Multiple rooms and teachers are separated by `/`; rooms and teachers are
+  separated by `·`.
+- Missing course type defaults to 📖. Half labs use 🌕 0.5.
+- Selected day tab uses `›`; today uses `•`.
+- `/emoji` and all `settings.emoji` reads/writes are removed. Schedules and
+  reminders are icon-free. `/hours` keeps its break icons.
+- Reminders use the `/orar` card layout.
 
 ### Fixed
+- Tomorrow reminder always targets the next day. A fresh late start is skipped, and
+  a restart after 20:00 sends nothing; a process that is already running still
+  sends if it reaches the send point.
 - Whole-lab courses no longer print the subject twice.
-- Clock faces appear only in the hours label, not on every pair.
 
 ## [0.18.0] - 2026-11-30
 
