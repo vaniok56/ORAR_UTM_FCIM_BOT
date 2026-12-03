@@ -2,6 +2,51 @@
 
 All notable changes to ORAR_UTM_FCIM_BOT will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- `/settings` card with group, subgroup, language, and notification toggle.
+  Group and subgroup pickers edit the card in place and include Back.
+- `Setări ⚙️` reply button. Main keyboard is now two rows:
+  `Orar 📅` / `Setări ⚙️`, then `SIMU📚` / `Web 🌐`.
+- `/orar` time-first card: pair number and time, 🎙️/📖/🌕 icon,
+  subject, then room and teacher on one line.
+- Header shows week parity after the week name or date range: `Pară` / `Impară`.
+- `/orar` sends a static profile carrier (`group · subgroup · year`) before the card.
+  The carrier carries the reply keyboard and has no date, so it cannot go stale.
+  The full card below keeps its own header, without the group, and updates on tabs. Telegram does not allow
+  editing messages that carry reply keyboards.
+- `«`/`»` week navigation, dated day tabs, and `Azi`.
+- `Azi` opens today while a class remains, otherwise the next day with classes.
+- `⏸ pauză` gaps of an hour or more, `→ acum` for the running class, and `Liber`
+  for empty days.
+- Settings card shows a holiday-mode pause banner, the reminder legend
+  (`15 min before class · tomorrow's card at 20:00`), and 🔔/🔕 notification
+  state.
+- Expired group/subgroup callbacks recover with `Setări` and `Alege grupa`
+  buttons instead of dead inline controls.
+- Tomorrow reminder uses the full card and keyboard.
+
+### Changed
+- `/choose_gr`, `/choose_subgr`, `/language`, `/notifon`, and `/notifoff`
+  are removed. Use `/settings` or the `Setări ⚙️` reply button.
+- Course lines start with monospace `│`; detail lines start with monospace `└`.
+- Multiple rooms and teachers are separated by `/`; rooms and teachers are
+  separated by `·`.
+- Missing course type defaults to 📖. Half labs use 🌕 0.5.
+- Selected day tab uses `›`; today uses `•`.
+- `/emoji` and all `settings.emoji` reads/writes are removed. Course tags remain
+  fixed; `/hours` keeps its break icons.
+- README screenshots now sit with their matching sections: two-row keyboard,
+  schedule card, settings card, and next-class reminder.
+- Reminders use the `/orar` card layout.
+
+### Fixed
+- Tomorrow reminder always targets the next day. A fresh late start is skipped, and
+  a restart after 20:00 sends nothing; a process that is already running still
+  sends if it reaches the send point.
+- Whole-lab courses no longer print the subject twice.
+
 ## [0.18.0] - 2026-11-30
 
 ### TL;DR

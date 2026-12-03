@@ -163,7 +163,92 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertEqual(sleeps[0], 0)
 
-    async def test_tomorrow_late_start_skips_today_and_uses_target_date(self):
+    def tomorrow_scheduler(self, clock, sleep, run, users=("U42",)):
+        import pandas as pd
+        import pytz
+        from bulk_delivery import centered_start, estimated_batch_seconds, format_local_time
+        node = next(n for n in ast.parse(Path('src/script.py').read_text()).body
+                    if isinstance(n, ast.AsyncFunctionDef) and n.name == 'send_schedule_tomorrow')
+        zone = pytz.timezone('Europe/Chisinau')
+
+        class Clock(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock[0].astimezone(tz) if tz else clock[0]
+
+        logs = Mock()
+        scope = {'datetime': SimpleNamespace(datetime=Clock, timedelta=datetime.timedelta,
+                                            time=datetime.time),
+                 'moldova_tz': zone,
+                 'db': SimpleNamespace(get_all_users=Mock(return_value=pd.DataFrame(
+                                           [{'SENDER': user} for user in users])),
+                                       get_app_setting=Mock(return_value='0')),
+                 'reminder_eligible': lambda row: True,
+                 'centered_start': centered_start,
+                 'estimated_batch_seconds': estimated_batch_seconds,
+                 'format_local_time': format_local_time, 'send_logs': logs,
+                 'asyncio': SimpleNamespace(sleep=sleep), 'run_bulk': run,
+                 'send_tomorrow_recipient': AsyncMock(return_value=True)}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), 'src/script.py', 'exec'), scope)
+        return scope, logs
+
+    async def test_tomorrow_normal_path_sends_next_day_card_once(self):
+        import pytz
+        zone = pytz.timezone('Europe/Chisinau')
+        clock = [zone.localize(datetime.datetime(2026, 12, 31, 19))]
+        sleeps, runs = [], []
+
+        async def sleep(seconds):
+            sleeps.append(seconds)
+            clock[0] += datetime.timedelta(seconds=seconds)
+            await asyncio.sleep(0)
+
+        async def run(items, send, kind, log, *, success_kind=None, estimate=None):
+            runs.append(list(items))
+            await send(items[0])
+            raise asyncio.CancelledError
+
+        scope, logs = self.tomorrow_scheduler(clock, sleep, run)
+        with self.assertRaises(asyncio.CancelledError):
+            await scope['send_schedule_tomorrow']()
+        self.assertEqual(len(runs), 1)
+        self.assertGreater(sleeps[0], 0)
+        scope['send_tomorrow_recipient'].assert_awaited_once_with(
+            42, datetime.date(2027, 1, 1))
+        self.assertTrue(any('Tomorrow-schedule planned' in call.args[0]
+                            for call in logs.call_args_list))
+
+    async def test_tomorrow_non_fresh_late_start_sends_from_now(self):
+        import pytz
+        zone = pytz.timezone('Europe/Chisinau')
+        clock = [zone.localize(datetime.datetime(2026, 12, 31, 19))]
+        sleeps, runs = [], []
+
+        async def sleep(seconds):
+            sleeps.append(seconds)
+            clock[0] += datetime.timedelta(seconds=seconds)
+            await asyncio.sleep(0)
+
+        async def run(items, send, kind, log, *, success_kind=None, estimate=None):
+            runs.append(list(items))
+            await send(items[0])
+            if len(runs) == 1:
+                clock[0] = zone.localize(datetime.datetime(2027, 1, 1, 20, 0, 5))
+                return
+            raise asyncio.CancelledError
+
+        scope, logs = self.tomorrow_scheduler(clock, sleep, run)
+        with self.assertRaises(asyncio.CancelledError):
+            await scope['send_schedule_tomorrow']()
+        self.assertEqual(len(runs), 2)
+        self.assertEqual([call.args[1] for call in
+                          scope['send_tomorrow_recipient'].await_args_list],
+                         [datetime.date(2027, 1, 1), datetime.date(2027, 1, 2)])
+        self.assertEqual(sleeps[-1], 0)
+        self.assertTrue(any('late True' in call.args[0]
+                            for call in logs.call_args_list))
+
+    async def test_tomorrow_late_start_skips_card(self):
         import pandas as pd
         import pytz
         from bulk_delivery import centered_start, estimated_batch_seconds, format_local_time
@@ -176,10 +261,8 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             def now(cls, tz=None):
                 return now
         logs = Mock()
-        sleep = AsyncMock(side_effect=[None, __import__('asyncio').CancelledError()])
-        async def run_now(items, send, *args, **kwargs):
-            await send(items[0])
-        run = AsyncMock(side_effect=run_now)
+        sleep = AsyncMock(side_effect=__import__('asyncio').CancelledError())
+        run = AsyncMock()
         centered_targets = []
         def record_centered(target, count):
             centered_targets.append(target)
@@ -196,10 +279,11 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
         exec(compile(ast.Module(body=[node], type_ignores=[]), 'src/script.py', 'exec'), scope)
         with self.assertRaises(__import__('asyncio').CancelledError):
             await scope['send_schedule_tomorrow']()
-        self.assertIn('calculated start already passed', logs.call_args_list[0].args[0])
-        self.assertEqual(centered_targets[1].date(), datetime.date(2027, 1, 1))
-        self.assertEqual(run.await_count, 1)
-        scope['send_tomorrow_recipient'].assert_awaited_once_with(42, datetime.date(2027, 1, 2))
+        self.assertIn('skipped: calculated start already passed', logs.call_args_list[0].args[0])
+        self.assertIn('card 2027-01-01', logs.call_args_list[0].args[0])
+        self.assertEqual(centered_targets[0].date(), datetime.date(2026, 12, 31))
+        self.assertEqual(run.await_count, 0)
+        scope['send_tomorrow_recipient'].assert_not_awaited()
 
 
 @unittest.skipUnless(all(importlib.util.find_spec(name) for name in ('pandas', 'telethon')),

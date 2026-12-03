@@ -23,6 +23,7 @@ from course_classification import classification_counts, sidecar_path
 from schedule_ingest import MAX_XLSX_BYTES, MAX_PDF_BYTES, UploadReject, compare_versions, inspect_pdf, inspect_xlsx, parse_version, pdf_version, prepare_upload, schedule_diff, write_diff_csv
 from year_migration import plan_year_migration
 from bulk_delivery import run_bulk
+from localization import get_text
 
 moldova_tz = pytz.timezone('Europe/Chisinau')
 MAX_BROADCASTS = 4
@@ -616,7 +617,7 @@ def register_admin_handlers(client, admins1, admins2, specialties, group_list):
                 send_logs("Sending to TI-241", 'info')
             elif to_who == 3:
                 all_users = db.get_all_users_with('noti', '1')
-                send_logs("Sending to notifon users", 'info')
+                send_logs("Sending to notification-enabled users", 'info')
             elif to_who == 4:
                 all_users = db.get_all_users_with('SENDER', 'U'+str(useridd))
                 send_logs("Sending to " + 'U'+str(useridd), 'info')
@@ -680,11 +681,12 @@ def register_admin_handlers(client, admins1, admins2, specialties, group_list):
         
         week_day = int((datetime.datetime.now(moldova_tz)).weekday())
         is_even = (datetime.datetime.now(moldova_tz)).isocalendar().week % 2
+        lang = db.locate_field(format_id(SENDER), 'lang')
         try:
             for i in range(1, 8):
-                text = "Perechea urmatore: #" + str(i)
-                text += print_next_course(week_day, 'TI-241', is_even, i, subgrupa,
-                                          study_year=db.locate_field(format_id(SENDER), 'year_s'))
+                text = get_text(lang, "next_pair", course=print_next_course(
+                    week_day, 'TI-241', is_even, i, subgrupa,
+                    study_year=db.locate_field(format_id(SENDER), 'year_s')))
                 if text:
                     await client.send_message(SENDER, text, parse_mode="HTML")
                 send_logs(format_id(SENDER) + " - /debug_next", 'info')

@@ -186,10 +186,14 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
                      get_local_schedule_versions=lambda: {1: 1, 2: 1, 3: 1, 4: 1},
                      latest_version='test', latest_date='test', send_logs=Mock(), format_id=str)
         exec(compile(ast.Module(body=nodes, type_ignores=[]), 'src/script.py', 'exec'), scope)
-        for lang, label in {'ro': 'Orar 🌐', 'ru': 'Расписание 🌐', 'en': 'Schedule 🌐'}.items():
-            rows = functions.button_grid(scope['build_bot_kb'](lang), 2)
-            self.assertEqual([button.text for button in rows[-1]], ['SIMU📚', label])
-            self.assertEqual(rows[-1][1].type.url, 'https://fcim.utm.md/procesul-de-studii/orar')
+        for lang, label in {'ro': 'Web 🌐', 'ru': 'Web 🌐', 'en': 'Web 🌐'}.items():
+            rows = scope['build_bot_kb'](lang)
+            self.assertEqual([len(row) for row in rows], [2, 2])
+            self.assertEqual(rows[0][0].button.text, get_text(lang, 'btn_orar'))
+            self.assertEqual(rows[0][1].button.text, get_text(lang, 'btn_settings'))
+            self.assertEqual(rows[1][0].text, 'SIMU📚')
+            self.assertEqual(rows[1][1].text, label)
+            self.assertEqual(rows[1][1].type.url, 'https://fcim.utm.md/procesul-de-studii/orar')
         await self.poll(20)
         await scope['versionn'](SimpleNamespace())
         kwargs = client.send_message.call_args.kwargs
@@ -201,52 +205,6 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
         self.values.pop('fcim_owner_id')
         await self.watch.send_pending(self.client)
         self.client.send_message.assert_not_awaited()
-
-    async def test_schedule_buttons_refresh_keyboard_but_slash_commands_do_not(self):
-        import functions as runtime
-        from localization import get_text, get_week_days
-        from telethon import types
-        handlers = [('azii', 'btn_today', '/today'), ('mainee', 'btn_tomorrow', '/tomorrow'),
-                    ('sapt_curr', 'btn_current_week', '/curr_week'), ('sapt_viit', 'btn_next_week', '/next_week')]
-        tree = ast.parse(Path('src/script.py').read_text())
-        nodes = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
-                 and n.name in {name for name, _, _ in handlers}]
-        for node in nodes:
-            node.decorator_list = []
-        client = AsyncMock()
-        scope = dict(client=client, datetime=dt, moldova_tz=runtime.moldova_tz,
-                     _get_sender_id_and_lang=AsyncMock(), is_rate_limited=lambda _: False,
-                     functions=SimpleNamespace(messages=SimpleNamespace(SetTypingRequest=lambda **kw: None)),
-                     types=types, get_text=get_text, get_week_days=get_week_days, format_id=str,
-                     current_pair_index=lambda: 0, print_day=Mock(), print_sapt=Mock(), send_logs=Mock(),
-                     schedule_reply_buttons=runtime.schedule_reply_buttons,
-                     db=SimpleNamespace(locate_field=lambda _, key: {'group_n': 'TEST', 'year_s': 1, 'subgrupa': 0}[key],
-                                        get_user_emoji=lambda _: True))
-        exec(compile(ast.Module(body=nodes, type_ignores=[]), 'src/script.py', 'exec'), scope)
-        for lang in ('ro', 'ru', 'en'):
-            scope['_get_sender_id_and_lang'].return_value = (42, lang)
-            for name, key, command in handlers:
-                for mode in ('schedule', 'empty', 'error'):
-                    for render in (scope['print_day'], scope['print_sapt']):
-                        render.return_value = '' if mode == 'empty' else 'schedule'
-                        render.side_effect = ValueError('missing group') if mode == 'error' else None
-                    for text in (command, command + '@testing_orar_bot', get_text(lang, key)):
-                        with self.subTest(lang=lang, handler=name, mode=mode, text=text):
-                            client.reset_mock()
-                            await scope[name](SimpleNamespace(raw_text=text))
-                            client.send_message.assert_awaited_once()
-                            buttons = client.send_message.call_args.kwargs.get('buttons')
-                            if text.startswith('/'):
-                                self.assertIsNone(buttons)
-                            else:
-                                self.assertEqual([b.text for b in buttons[-1]], ['SIMU📚', get_text(lang, 'btn_web')])
-        for code in ('ro', 'ru', 'en'):
-            for key in runtime.SCHEDULE_BUTTON_KEYS:
-                label = get_text(code, key)
-                self.assertEqual(runtime.schedule_reply_buttons(label, 'ru')[-1][1].text, 'Расписание 🌐')
-                self.assertIsNone(runtime.schedule_reply_buttons(label + ' extra', 'ru'))
-        for text in ('/help', '/version', '', None):
-            self.assertIsNone(runtime.schedule_reply_buttons(text, 'en'))
 
     async def test_group_selection_restores_shared_keyboard_with_website(self):
         import functions as runtime
@@ -260,16 +218,19 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
         event = SimpleNamespace(sender_id=42, message_id=1, data=b'group_pick_1', answer=AsyncMock())
         with patch.object(group, '_get_sender_id_and_lang', new=AsyncMock()) as sender, \
                 patch.object(group, 'is_rate_limited', return_value=False), \
-                patch.object(group.db, 'update_user_field'), patch.dict(group.temp_selection, clear=True):
+                patch.object(group.db, 'update_user_field'), \
+                patch.dict(group.temp_selection, clear=True):
             for lang in ('ro', 'ru', 'en'):
                 sender.return_value = (42, lang)
                 group.temp_selection[42] = dict(message_id=1, phase='group', speciality='TI', year='1')
                 client.reset_mock()
                 await handlers['group_callback'](event)
                 buttons = client.send_message.call_args_list[0].kwargs['buttons']
-                self.assertEqual([len(row) for row in buttons], [2, 2, 2])
-                self.assertEqual([b.text for b in buttons[-1]], ['SIMU📚', get_text(lang, 'btn_web')])
-                self.assertEqual(buttons[-1][1].type.url, 'https://fcim.utm.md/procesul-de-studii/orar')
+                self.assertEqual([len(row) for row in buttons], [2, 2])
+                self.assertEqual(buttons[0][0].button.text, get_text(lang, 'btn_orar'))
+                self.assertEqual(buttons[0][1].button.text, get_text(lang, 'btn_settings'))
+                self.assertEqual(buttons[1][0].text, 'SIMU📚')
+                self.assertEqual(buttons[1][1].type.url, 'https://fcim.utm.md/procesul-de-studii/orar')
 
     async def test_outage_threshold_suppression_and_recovery(self):
         await self.poll(20)

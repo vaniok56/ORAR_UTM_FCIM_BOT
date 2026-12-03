@@ -6,34 +6,34 @@ import configparser # read
 import datetime
 import pytz
 import os
+import re
 
 import handlers.db as db
-from functions import print_day, print_sapt, print_next_course, button_grid, build_bot_kb, schedule_reply_buttons, send_logs, get_next_course_time, is_rate_limited, format_id, get_version, write_groups_to_json, get_local_schedule_versions, reminder_eligible
+from functions import print_next_course, button_grid, build_bot_kb, profile_carrier, send_logs, get_next_course_time, is_rate_limited, format_id, get_version, write_groups_to_json, get_local_schedule_versions, reminder_eligible, group_has_courses, next_course_date, week_view_days, last_course_end, week_view_text, week_view_keyboard, date_has_courses
 import version_watch
 write_groups_to_json()
-from functions import cur_group, is_even, current_pair_index
-from functions import emoji_preview, format_hours
+from functions import format_hours
 from dynamic_group_lists import years, group_list, specialties
 
 import handlers.admin_handlers as admin_handlers
 import handlers.group_handlers as group_handlers
 
-from localization import load_locales, get_text, get_user_lang, get_week_days, SUPPORTED_LANGS, DEFAULT_LANG
+from localization import load_locales, get_text, get_user_lang, SUPPORTED_LANGS, DEFAULT_LANG
 load_locales()
 
 TRACKED_COMMANDS = {
-    "/start", "/language", "/help", "/version", "/contacts", "/notifon",
-    "/notifoff", "/hours", "/tomorrow", "/today", "/curr_week", "/next_week",
-    "/donations", "/choose_gr", "/choose_subgr", "/cancel_message", "/admin_help",
+    "/start", "/settings", "/help", "/version", "/contacts", "/hours", "/orar",
+    "/donations", "/cancel_message", "/admin_help",
     "/stats", "/message", "/debug_next", "/backup", "/logs",
     "/use_backup", "/cancel_restore", "/auto_migrate", "/admin", "/unadmin",
     "/list_admin", "/ban", "/unban", "/list_ban", "/update_schedule", "/contrib",
-    "/holidays", "/edit_contrib", "/emoji",
+    "/holidays", "/edit_contrib",
 }
 TRACKED_BUTTONS = {
     get_text(lang, key)
     for lang in SUPPORTED_LANGS
-    for key in ("btn_today", "btn_tomorrow", "btn_current_week", "btn_next_week", "btn_choose_group")
+    for key in ("btn_orar", "btn_settings", "btn_choose_group", "btn_today",
+                "btn_tomorrow", "btn_current_week", "btn_next_week")
 }
 TRACKED_BUTTONS.add("Orele ⏰")
 
@@ -178,10 +178,15 @@ class DeliveryClient(TelegramClient):
             if delivery_guard is not None and not delivery_guard():
                 return False
             if delivery_prepare is not None:
-                text = delivery_prepare()
-                if text is None:
+                prepared = delivery_prepare()
+                if prepared is None:
                     return False
-                args[0] = text
+                if isinstance(prepared, tuple):
+                    text, extra = prepared
+                    args[0] = text
+                    kwargs.update(extra)
+                else:
+                    args[0] = prepared
             return True
 
         return await track_send(entity, lambda: send(entity, *args, **kwargs),
@@ -254,22 +259,131 @@ async def _get_sender_id_and_lang(event):
     lang = _get_lang(SENDER)
     return SENDER, lang
 
-#/language
-@client.on(events.NewMessage(pattern='/language'))
-async def languagee(event):
-    SENDER, lang = await _get_sender_id_and_lang(event)
-    if is_rate_limited(SENDER):
-        send_logs(f"Rate limited user: {SENDER}", 'warning')
-        return
-    
-    text = "🌐 Choose language / Alege limba / Выберите язык:"
-    lang_buttons = [
-        Button.inline(label, data=f"lang_{code}".encode())
-        for code, label in SUPPORTED_LANGS.items()
-    ]
-    button_rows = button_grid(lang_buttons, 3)
-    await client.send_message(SENDER, text, buttons=button_rows)
-    send_logs(format_id(SENDER) + " - /language", 'info')
+
+class OrarNoGroup(Exception):
+    pass
+
+
+class OrarUnavailable(Exception):
+    pass
+
+
+def _alternation(values):
+    return "|".join(re.escape(value) for value in sorted(values))
+
+
+ORAR_TEXTS = {get_text(lang, "btn_orar") for lang in SUPPORTED_LANGS}
+OLD_REPLY_TEXTS = {
+    get_text(lang, key)
+    for lang in SUPPORTED_LANGS
+    for key in ("btn_today", "btn_tomorrow", "btn_current_week", "btn_next_week")
+}
+
+ORAR_PATTERN = (
+    rf"^(?:/orar(?:@\w+)?|"
+    rf"{_alternation(ORAR_TEXTS | OLD_REPLY_TEXTS)})$"
+)
+
+
+def _orar_user(SENDER):
+    return db.get_user_for_delivery(format_id(SENDER))
+
+
+def _orar_default_date(user, now):
+    group = user.get("group_n")
+    subgroup = user.get("subgrupa")
+    year = user.get("year_s")
+
+    if not group or group == "none":
+        raise OrarNoGroup
+
+    try:
+        if not group_has_courses(group, subgroup, year):
+            raise OrarUnavailable(group)
+    except ValueError:
+        raise OrarUnavailable(group)
+
+    end = last_course_end(now.date(), group, subgroup, year)
+    if end is not None and now.time() < end:
+        return now.date()
+
+    current_monday = now.date() - datetime.timedelta(days=now.weekday())
+    found = next_course_date(
+        now.date() + datetime.timedelta(days=1),
+        current_monday + datetime.timedelta(days=13),
+        group, subgroup, year,
+    )
+    if found is not None:
+        return found
+
+    days = week_view_days(now.date(), group, subgroup, year)
+    if now.weekday() in days:
+        return now.date()
+    return now.date() + datetime.timedelta(days=7 - now.weekday())
+
+
+def _orar_week_offset(target_date, now):
+    monday = now.date() - datetime.timedelta(days=now.weekday())
+    target_monday = target_date - datetime.timedelta(days=target_date.weekday())
+    return (target_monday - monday).days // 7
+
+
+def _orar_date(now, data):
+    """Target date from callback data "w:YYYY-MM-DD:day" (a Monday)."""
+    parts = data.split(":")
+    _, monday, day = parts[:3]
+    monday = datetime.date.fromisoformat(monday)
+    if monday.weekday() != 0:
+        raise ValueError(f"not a Monday: {monday}")
+    return monday + datetime.timedelta(days=int(day))
+
+
+def _orar_render(user, lang, target_date, now):
+    group = user.get("group_n")
+    subgroup = user.get("subgrupa")
+    year = user.get("year_s")
+    if not group or group == "none":
+        raise OrarNoGroup
+    days = week_view_days(target_date, group, subgroup, year)
+    day = target_date.weekday()
+    if day not in days:
+        day = 0
+        target_date = target_date - datetime.timedelta(days=target_date.weekday())
+    week_offset = _orar_week_offset(target_date, now)
+    body = week_view_text(
+        target_date, week_offset, group, subgroup, lang, now,
+        study_year=year, include_header=True,
+    )
+    monday = target_date - datetime.timedelta(days=day)
+    buttons = week_view_keyboard(lang, monday, days, day, now.date())
+    return body, buttons
+
+
+def _orar_payload(SENDER, lang, now=None):
+    now = now or datetime.datetime.now(moldova_tz)
+    user = _orar_user(SENDER)
+    if not user:
+        raise OrarNoGroup
+    target = _orar_default_date(user, now)
+    body, buttons = _orar_render(user, lang, target, now)
+    return target, body, buttons
+
+
+def _orar_callback_payload(SENDER, lang, data, now=None):
+    now = now or datetime.datetime.now(moldova_tz)
+    user = _orar_user(SENDER)
+    if not user:
+        raise OrarNoGroup
+    if data == "w:today" or data.startswith("w:today:"):
+        target = _orar_default_date(user, now)
+    elif data.startswith("wv:"):
+        _, offset, day = data.split(":")
+        monday = now.date() - datetime.timedelta(days=now.weekday())
+        target = monday + datetime.timedelta(days=7 * int(offset) + int(day))
+    else:
+        target = _orar_date(now, data)
+    body, buttons = _orar_render(user, lang, target, now)
+    return target, body, buttons
 
 #language selection callback
 @client.on(events.CallbackQuery(pattern=lambda x: x.startswith(b"lang_")))
@@ -282,7 +396,7 @@ async def lang_callback(event):
 
     text = get_text(chosen_lang, "lang_changed")
     await event.answer(text)
-    button_rows = button_grid(build_bot_kb(chosen_lang), 2)
+    button_rows = build_bot_kb(chosen_lang)
     #await client.edit_message(SENDER, event.message_id, text)
     await client.send_message(SENDER, text, buttons=button_rows)
     send_logs(format_id(SENDER) + f" - lang set to {chosen_lang}", 'info')
@@ -327,59 +441,6 @@ async def startt(event):
     button_rows = button_grid(lang_buttons, 3)
     await client.send_message(SENDER, text, buttons=button_rows)
 
-def emoji_button(sender, lang, enabled):
-    return [[Button.inline(get_text(lang, "emoji_on" if enabled else "emoji_off"),
-                           data=f"emoji:{sender}:{int(not enabled)}".encode())]]
-
-
-@client.on(events.NewMessage(pattern=r'^/emoji(?:@\w+)?$'))
-async def emoji_command(event):
-    if not event.is_private:
-        return
-    SENDER, lang = await _get_sender_id_and_lang(event)
-    if is_rate_limited(SENDER):
-        return
-    if not db.is_user_exists(format_id(SENDER)):
-        await event.respond(get_text(lang, "emoji_start"))
-        return
-    try:
-        enabled = db.get_user_emoji(format_id(SENDER), strict=True)
-        send_logs(format_id(SENDER) + " - /emoji", 'info')
-        await event.respond(emoji_preview(lang, enabled), parse_mode="HTML",
-                            buttons=emoji_button(SENDER, lang, enabled))
-    except Exception as error:
-        send_logs(f"Error reading emoji preference: {error}", "error")
-        await event.respond(get_text(lang, "emoji_error"))
-
-
-@client.on(events.CallbackQuery(pattern=rb'^emoji:\d+:[01]$'))
-async def emoji_callback(event):
-    _, owner, target = event.data.decode().split(":")
-    if int(owner) != event.sender_id or not event.is_private:
-        await event.answer()
-        return
-    SENDER, lang = await _get_sender_id_and_lang(event)
-    if is_rate_limited(SENDER):
-        await event.answer()
-        return
-    if not db.is_user_exists(format_id(SENDER)):
-        await event.answer(get_text(lang, "emoji_start"), alert=True)
-        return
-    try:
-        enabled = target == "1"
-        db.set_user_emoji(format_id(SENDER), enabled)
-        send_logs(format_id(SENDER) + f" - emoji set to {'on' if enabled else 'off'}", 'info')
-        try:
-            await event.edit(emoji_preview(lang, enabled), parse_mode="HTML",
-                             buttons=emoji_button(SENDER, lang, enabled))
-        except MessageNotModifiedError:
-            pass
-        await event.answer(get_text(lang, "emoji_on" if enabled else "emoji_off"))
-    except Exception as error:
-        send_logs(f"Error updating emoji preference: {error}", "error")
-        await event.answer(get_text(lang, "emoji_error"), alert=True)
-
-
 #notif button handle
 @client.on(events.CallbackQuery(pattern = lambda x: x in [b"noti_on", b"noti_off"]))
 async def notiff(event):
@@ -410,21 +471,13 @@ async def helpp(event):
             action=types.SendMessageTypingAction()
         ))
     text = get_text(lang, "help_contacts") + "\n"
-    text += get_text(lang, "help_today") + "\n"
-    text += get_text(lang, "help_tomorrow") + "\n"
+    text += get_text(lang, "help_orar") + "\n"
     text += get_text(lang, "help_hours") + "\n"
-    text += get_text(lang, "help_choose_group") + "\n"
-    text += get_text(lang, "help_choose_subgroup") + "\n"
-    text += get_text(lang, "help_current_week") + "\n"
-    text += get_text(lang, "help_next_week") + "\n"
-    text += get_text(lang, "help_notif_on") + "\n"
-    text += get_text(lang, "help_notif_off") + "\n"
+    text += get_text(lang, "help_settings") + "\n"
     text += get_text(lang, "help_donations") + "\n"
     text += get_text(lang, "help_version") + "\n"
-    text += get_text(lang, "help_language") + "\n"
-    text += get_text(lang, "help_emoji") + "\n"
     text += get_text(lang, "help_admin") + "\n"
-    button_rows = button_grid(build_bot_kb(lang), 2)
+    button_rows = build_bot_kb(lang)
     await client.send_message(SENDER, text, parse_mode="HTML", buttons=button_rows)
     send_logs(format_id(SENDER) + " - /help", 'info')
 
@@ -463,38 +516,6 @@ async def contactt(event):
     await client.send_message(SENDER, text, parse_mode="Markdown")
     send_logs(f"{format_id(SENDER)} - /contacts", 'info')
 
-#/notifon
-@client.on(events.NewMessage(pattern='/notifon'))
-async def notifonn(event):
-    SENDER, lang = await _get_sender_id_and_lang(event)
-    if is_rate_limited(SENDER):
-        send_logs(f"Rate limited user: {SENDER}", 'warning')
-        return
-    await client(functions.messages.SetTypingRequest(
-            peer=SENDER,
-            action=types.SendMessageTypingAction()
-        ))
-    text = get_text(lang, "notif_on")
-    await client.send_message(SENDER, text, parse_mode="Markdown")
-    db.update_user_field(format_id(SENDER), 'noti', 1)
-    send_logs(format_id(SENDER) + " - /notifon", 'info')
-
-#/notifoff
-@client.on(events.NewMessage(pattern='/notifoff'))
-async def notifofff(event):
-    SENDER, lang = await _get_sender_id_and_lang(event)
-    if is_rate_limited(SENDER):
-        send_logs(f"Rate limited user: {SENDER}", 'warning')
-        return
-    await client(functions.messages.SetTypingRequest(
-            peer=SENDER,
-            action=types.SendMessageTypingAction()
-        ))
-    text = get_text(lang, "notif_off")
-    await client.send_message(SENDER, text, parse_mode="Markdown")
-    db.update_user_field(format_id(SENDER), 'noti', 0)
-    send_logs(format_id(SENDER) + " - /notifoff", 'info')
-
 #/hours
 @client.on(events.NewMessage(pattern='/hours|Orele ⏰')) 
 async def oree(event):
@@ -506,15 +527,13 @@ async def oree(event):
             peer=SENDER,
             action=types.SendMessageTypingAction()
         ))
-    text = format_hours(lang, emoji=db.get_user_emoji(format_id(SENDER)))
+    text = format_hours(lang)
     await client.send_message(SENDER, text, parse_mode="HTML")
     send_logs(format_id(SENDER) + " - /hours", 'info')
 
-#/tomorrow
-@client.on(events.NewMessage(pattern='/tomorrow|Orarul de maine 📅|Tomorrow\'s schedule 📅|Расписание на завтра 📅')) 
-async def mainee(event):
-    global cur_group
-    week_day = int((datetime.datetime.now(moldova_tz) + datetime.timedelta(days=1)).weekday()) #weekday tomorrow(0-6)
+#/orar
+@client.on(events.NewMessage(pattern=ORAR_PATTERN))
+async def orar_command(event):
     SENDER, lang = await _get_sender_id_and_lang(event)
     if is_rate_limited(SENDER):
         send_logs(f"Rate limited user: {SENDER}", 'warning')
@@ -523,117 +542,65 @@ async def mainee(event):
             peer=SENDER,
             action=types.SendMessageTypingAction()
         ))
-    lang_week_days = get_week_days(lang)
-    subgrupa = db.locate_field(format_id(SENDER), 'subgrupa')
+    clicked_label = getattr(event, "raw_text", "")
+    refresh_keyboard = clicked_label in ORAR_TEXTS or clicked_label in OLD_REPLY_TEXTS
+    reply_keyboard = build_bot_kb(lang) if refresh_keyboard else None
     try:
-        #get the user's selected group
-        csv_gr = db.locate_field(format_id(SENDER), 'group_n')
-        cur_group = csv_gr
-        if cur_group == "":
-            raise ValueError('no gr')
-        else: 
-            temp_is_even = (datetime.datetime.now(moldova_tz) + datetime.timedelta(days=1)).isocalendar().week % 2
-            #send the schedule
-            day_sch = print_day(week_day, cur_group, temp_is_even, subgrupa, lang,
-                                study_year=db.locate_field(format_id(SENDER), 'year_s'), emoji=db.get_user_emoji(format_id(SENDER)))
-            if day_sch != "":
-                text = "\n\n" + get_text(lang, "schedule_group", group=cur_group) + "\n" + get_text(lang, "schedule_tomorrow", day=lang_week_days[week_day]) + day_sch
-            else: 
-                text = "\n" + get_text(lang, "schedule_group", group=cur_group) + "\n" + get_text(lang, "schedule_no_pairs_tomorrow", day=lang_week_days[week_day])
-            await client.send_message(SENDER, text, parse_mode="HTML", buttons=schedule_reply_buttons(event.raw_text, lang))
-            send_logs(format_id(SENDER) + " - /tomorrow", 'info')
-    except Exception as e:
-        send_logs(f"Error sending sch tomorr to {str(SENDER)}: {e}", 'error')
-        await client.send_message(SENDER, get_text(lang, "error_no_group"), parse_mode="HTML", buttons=schedule_reply_buttons(event.raw_text, lang))
-    
-#/today
-@client.on(events.NewMessage(pattern='/today|Orarul de azi 📅|Today\'s schedule 📅|Расписание на сегодня 📅')) 
-async def azii(event):
-    global cur_group
-    SENDER, lang = await _get_sender_id_and_lang(event)
-    if is_rate_limited(SENDER):
-        send_logs(f"Rate limited user: {SENDER}", 'warning')
-        return
-    await client(functions.messages.SetTypingRequest(
-            peer=SENDER,
-            action=types.SendMessageTypingAction()
-        ))
-    lang_week_days = get_week_days(lang)
-    subgrupa = db.locate_field(format_id(SENDER), 'subgrupa')
-    try:
-        csv_gr = db.locate_field(format_id(SENDER), 'group_n')
-        cur_group = csv_gr
-        if cur_group == "":
-            raise ValueError(str(SENDER) + 'no gr')
-        else: 
-            week_day = int((datetime.datetime.now(moldova_tz)).weekday()) #weekday today(0-6)
-            is_even = (datetime.datetime.now(moldova_tz)).isocalendar().week % 2
-            day_sch = print_day(week_day, cur_group, is_even, subgrupa, lang, current_pair_index(),
-                                study_year=db.locate_field(format_id(SENDER), 'year_s'), emoji=db.get_user_emoji(format_id(SENDER)))
-            if day_sch != "":
-                text = "\n\n" + get_text(lang, "schedule_group", group=cur_group) + "\n" + get_text(lang, "schedule_today", day=lang_week_days[week_day]) + day_sch
-            else: 
-                text = "\n" + get_text(lang, "schedule_group", group=cur_group) + "\n" + get_text(lang, "schedule_no_pairs_today", day=lang_week_days[week_day])
-            await client.send_message(SENDER, text, parse_mode="HTML", buttons=schedule_reply_buttons(event.raw_text, lang))
-            send_logs(format_id(SENDER) + " - /today", 'info')
-    except Exception as e:
-        send_logs(f"Error sending sch today to {str(SENDER)}: {e}", 'error')
-        await client.send_message(SENDER, get_text(lang, "error_no_group"), parse_mode="HTML", buttons=schedule_reply_buttons(event.raw_text, lang))
+        _, body, buttons = _orar_payload(SENDER, lang)
+        user = _orar_user(SENDER)
+        carrier = profile_carrier(user, lang)
+        await client.send_message(
+            SENDER, carrier, silent=True,
+            **({"buttons": reply_keyboard} if reply_keyboard else {}),
+        )
+        await client.send_message(SENDER, body, parse_mode="HTML",
+                                  buttons=buttons, silent=True)
+        send_logs(format_id(SENDER) + " - /orar", 'info')
+    except OrarNoGroup:
+        await client.send_message(
+            SENDER, get_text(lang, "error_no_group"), parse_mode="HTML",
+            **({"buttons": reply_keyboard} if reply_keyboard else {}),
+        )
+    except OrarUnavailable as error:
+        send_logs(f"/orar unavailable for {format_id(SENDER)}: {error.args[0]}", 'warning')
+        await client.send_message(
+            SENDER, get_text(lang, "schedule_unavailable", group=error.args[0]),
+            parse_mode="HTML",
+            **({"buttons": reply_keyboard} if reply_keyboard else {}),
+        )
+    except Exception as error:
+        send_logs(f"Error sending /orar to {SENDER}: {error}", 'error')
+        await client.send_message(
+            SENDER, get_text(lang, "schedule_error"), parse_mode="HTML",
+            **({"buttons": reply_keyboard} if reply_keyboard else {}),
+        )
 
-#/curr_week
-@client.on(events.NewMessage(pattern='/curr_week|Săptămâna curentă 🗓️|Current week 🗓️|Текущая неделя 🗓️')) 
-async def sapt_curr(event):
-    global cur_group, is_even
-    SENDER, lang = await _get_sender_id_and_lang(event)
-    if is_rate_limited(SENDER):
-        send_logs(f"Rate limited user: {SENDER}", 'warning')
-        return
-    await client(functions.messages.SetTypingRequest(
-            peer=SENDER,
-            action=types.SendMessageTypingAction()
-        ))
-    subgrupa = db.locate_field(format_id(SENDER), 'subgrupa')
-    try:
-        csv_gr = db.locate_field(format_id(SENDER), 'group_n')
-        cur_group = csv_gr
-        if cur_group == "":
-            raise ValueError(str(SENDER) + 'no gr')
-        else: 
-            is_even = (datetime.datetime.now(moldova_tz)).isocalendar().week % 2
-            text = "\n" + get_text(lang, "schedule_group", group=cur_group) + "\n" + get_text(lang, "schedule_current_week") + print_sapt(is_even, cur_group, subgrupa, lang, study_year=db.locate_field(format_id(SENDER), 'year_s'), emoji=db.get_user_emoji(format_id(SENDER)))
-            await client.send_message(SENDER, text, parse_mode="HTML", buttons=schedule_reply_buttons(event.raw_text, lang))
-            send_logs(format_id(SENDER) + " - /curr_week", 'info')
-    except Exception as e:
-        send_logs(f"Error sending curr week to {str(SENDER)}: {e}", 'error')
-        await client.send_message(SENDER, get_text(lang, "error_no_group"), parse_mode="HTML", buttons=schedule_reply_buttons(event.raw_text, lang))
 
-#/next_week
-@client.on(events.NewMessage(pattern='/next_week|Săptămâna viitoare 🗓️|Next week 🗓️|Следующая неделя 🗓️')) 
-async def sapt_viit(event):
-    global cur_group, is_even
+@client.on(events.CallbackQuery(pattern=rb"^(?:w:(?:(?:\d{4}-\d{2}-\d{2}:[0-5])|today)(?::\d+)?|wv:[01]:[0-5])$"))
+async def week_view_callback(event):
     SENDER, lang = await _get_sender_id_and_lang(event)
     if is_rate_limited(SENDER):
-        send_logs(f"Rate limited user: {SENDER}", 'warning')
+        await event.answer()
         return
-    await client(functions.messages.SetTypingRequest(
-            peer=SENDER,
-            action=types.SendMessageTypingAction()
-        ))
-    subgrupa = db.locate_field(format_id(SENDER), 'subgrupa')
     try:
-        csv_gr = db.locate_field(format_id(SENDER), 'group_n')
-        cur_group = csv_gr
-        if cur_group == "":
-            raise ValueError(str(SENDER) + 'no gr')
-        else: 
-            is_even = (datetime.datetime.now(moldova_tz)).isocalendar().week % 2
-            is_even = not is_even
-            text = "\n" + get_text(lang, "schedule_group", group=cur_group) + "\n" + get_text(lang, "schedule_next_week") + print_sapt(is_even, cur_group, subgrupa, lang, study_year=db.locate_field(format_id(SENDER), 'year_s'), emoji=db.get_user_emoji(format_id(SENDER)))
-            await client.send_message(SENDER, text, parse_mode="HTML", buttons=schedule_reply_buttons(event.raw_text, lang))
-            send_logs(format_id(SENDER) + " - /next_week", 'info')
-    except Exception as e:
-        send_logs(f"Error sending next week to {str(SENDER)}: {e}", 'error')
-        await client.send_message(SENDER, get_text(lang, "error_no_group"), parse_mode="HTML", buttons=schedule_reply_buttons(event.raw_text, lang))
+        target, body, buttons = _orar_callback_payload(
+            SENDER, lang, event.data.decode(),
+        )
+        try:
+            await event.edit(body, parse_mode="HTML", buttons=buttons)
+        except MessageNotModifiedError:
+            pass
+        await event.answer()
+    except OrarNoGroup:
+        await event.answer(get_text(lang, "error_no_group"), alert=True)
+    except OrarUnavailable as error:
+        await event.answer(
+            get_text(lang, "schedule_unavailable", group=error.args[0]),
+            alert=True,
+        )
+    except Exception as error:
+        send_logs(f"Error switching /orar for {SENDER}: {error}", 'error')
+        await event.answer(get_text(lang, "schedule_error"), alert=True)
 
 #/donations
 @client.on(events.NewMessage(pattern='/donations')) 
@@ -732,7 +699,7 @@ async def send_notification(sender, next_course_data):
                 return None
             user_lang = user.get('lang') if user.get('lang') in SUPPORTED_LANGS else DEFAULT_LANG
             course = print_next_course(week_day, group, parity, index, subgroup, user_lang,
-                                       study_year=year, emoji=bool(user['emoji']))
+                                       study_year=year)
             return get_text(user_lang, "next_pair", course=course) if course else None
 
         sent = await client.send_message(sender, "", parse_mode="HTML", bulk=True, delivery_prepare=prepare)
@@ -794,13 +761,22 @@ async def send_tomorrow_recipient(sender, schedule_date):
                 return None
             group, subgroup = user['group_n'], user['subgrupa']
             lang = user.get('lang') if user.get('lang') in SUPPORTED_LANGS else DEFAULT_LANG
+            year = user.get('year_s')
             if pd.isna(group) or not group or group == 'none':
                 return None
-            weekday = schedule_date.weekday()
-            schedule = print_day(weekday, group, schedule_date.isocalendar().week % 2, subgroup, lang,
-                                 study_year=user.get('year_s'), emoji=bool(user['emoji']))
-            return (get_text(lang, 'notif_tomorrow_schedule', day=get_week_days(lang)[weekday], schedule=schedule)
-                    if schedule else None)
+            if not date_has_courses(schedule_date, group, subgroup, year):
+                return None
+            now = datetime.datetime.now(moldova_tz)
+            text = week_view_text(
+                schedule_date, _orar_week_offset(schedule_date, now),
+                group, subgroup, lang, now=None, study_year=year,
+            )
+            days = week_view_days(schedule_date, group, subgroup, year)
+            monday = schedule_date - datetime.timedelta(days=schedule_date.weekday())
+            buttons = week_view_keyboard(
+                lang, monday, days, schedule_date.weekday(), today=None,
+            )
+            return text, {"buttons": buttons}
 
         sent = await client.send_message(sender, "", parse_mode='HTML', bulk=True, delivery_prepare=prepare)
         return sent is not None
@@ -814,22 +790,26 @@ async def send_schedule_tomorrow():
     while True:
         try:
             now = datetime.datetime.now(moldova_tz)
-            date = max(now.date(), next_date or now.date())
-            target = moldova_tz.localize(datetime.datetime.combine(date, datetime.time(20)))
-            if target < now:
-                date += datetime.timedelta(days=1)
-                target = moldova_tz.localize(datetime.datetime.combine(date, datetime.time(20)))
+            fresh = next_date is None
+            # The card is always for the next day. Target is 20:00 the evening before.
+            schedule_date = max(now.date() + datetime.timedelta(days=1),
+                                next_date or now.date() + datetime.timedelta(days=1))
+            target_date = schedule_date - datetime.timedelta(days=1)
+            target = moldova_tz.localize(datetime.datetime.combine(target_date, datetime.time(20)))
             recipients = [user['SENDER'] for user in db.get_all_users().to_dict('records')
                           if reminder_eligible(user)]
             estimated = estimated_batch_seconds(len(recipients))
             start = centered_start(target, len(recipients))
             now = datetime.datetime.now(moldova_tz)
-            next_date = date + datetime.timedelta(days=1)
-            if start < now:
-                send_logs(f"Tomorrow-schedule skipped: calculated start already passed | target {format_local_time(target)} | start {format_local_time(start)}", 'info')
+            next_date = schedule_date + datetime.timedelta(days=1)
+            late = start < now
+            if late and fresh:
+                send_logs(f"Tomorrow-schedule skipped: calculated start already passed | card {schedule_date} | target {format_local_time(target)} | start {format_local_time(start)}", 'info')
                 continue
-            send_logs(f"Tomorrow-schedule planned | {len(recipients)} recipients | target {format_local_time(target)} | start {format_local_time(start)} | est {estimated:.2f}s", 'info')
-            await asyncio.sleep((start - now).total_seconds())
+            if late:
+                start = now
+            send_logs(f"Tomorrow-schedule planned | {len(recipients)} recipients | card {schedule_date} | target {format_local_time(target)} | start {format_local_time(start)} | late {late} | est {estimated:.2f}s", 'info')
+            await asyncio.sleep(max(0, (start - now).total_seconds()))
             if db.get_app_setting("holiday_mode", "0") == "1":
                 send_logs("holiday_mode active - skipping tomorrow-schedule broadcast", "info")
                 continue
@@ -839,7 +819,7 @@ async def send_schedule_tomorrow():
                     sender = int(user_id[1:])
                 except (ValueError, TypeError):
                     return None
-                return await send_tomorrow_recipient(sender, date + datetime.timedelta(days=1))
+                return await send_tomorrow_recipient(sender, schedule_date)
 
             await run_bulk(recipients, send_recipient, 'Tomorrow-schedule', send_logs, estimate=estimated)
         except Exception as e:
@@ -879,6 +859,29 @@ async def backup_database():
             send_logs(f"Error in database backup: {str(e)}", 'error')
             await asyncio.sleep(60)
 
+BOT_COMMANDS = [
+    types.BotCommand("help", "help"),
+    types.BotCommand("settings", "group, subgroup, language, notifications"),
+    types.BotCommand("contacts", "contacts"),
+    types.BotCommand("orar", "interactive schedule"),
+    types.BotCommand("hours", "class hours"),
+    types.BotCommand("donations", "donations"),
+    types.BotCommand("version", "version"),
+    types.BotCommand("admin_help", "admin commands"),
+]
+
+
+async def register_bot_commands():
+    try:
+        await client(functions.bots.SetBotCommandsRequest(
+            scope=types.BotCommandScopeDefault(),
+            lang_code="",
+            commands=BOT_COMMANDS,
+        ))
+    except Exception as error:
+        send_logs(f"SetBotCommands failed: {error}", "error")
+
+
 ### MAIN
 if __name__ == '__main__':
     send_logs("############################################", 'info')
@@ -886,6 +889,7 @@ if __name__ == '__main__':
     
     async def main():
         await client.start(bot_token=BOT_TOKEN)
+        await register_bot_commands()
         loop = client.loop
 
         loop.create_task(send_curr_course_users())

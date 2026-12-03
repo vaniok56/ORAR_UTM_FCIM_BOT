@@ -247,45 +247,29 @@ def classify(raw):
     return mark_review_teacher_candidates(result, lines)
 
 
-def format_course(raw, classifications, subgroup=None, is_even=None, *, emoji=True):
-    if not emoji:
-        return escape(str(raw))
+def format_course(raw, classifications, subgroup=None, is_even=None, *, subject_bold=False):
     item = classifications.get(str(raw))
     if not item or item["status"] != "classified":
         return escape(str(raw))
 
-    def half_glyph(entry_index):
-        """🌗 marks subgroup 1, 🌓 marks subgroup 2.
-
-        With a subgroup selected the glyph is that subgroup. In the combined
-        view each entry carries the half that attends it this week, and the
-        halves swap over on odd ISO weeks.
-        """
-        if subgroup in (1, 2):
-            half = subgroup
-        else:
-            half = (entry_index + 1) if not is_even else (2 - entry_index)
-        return "🌗" if half == 1 else "🌓"
-
-    def render(entry, entry_index):
+    def render(entry):
         lines = []
         marker = re.search(r"(?im)^\s*(?:[12]\)\s*)?(lab\.|lab(?=\s|$))",
                            entry.get("lab_source_line", str(raw)))
         lab_label = marker.group(1) if marker else "Lab."
         if entry.get("lab") == "0.5":
-            lines.append(f"{half_glyph(entry_index)} {lab_label} 0.5 gr.")
-        elif entry.get("lab"):
-            lines.append("🌕 " + lab_label + " " + escape(entry["subject"]))
-        # Lab markers stay unchanged; only explicit lecture prefixes use a mic.
-        lecture = not entry.get("lab") and re.match(r"(?i)^(?:[12]\)\s*)?c\.(?:\s|$)", entry["subject"])
-        if entry.get("lab") != "whole":
-            lines.append(("🎙️ " if lecture else "📖 ") + escape(entry["subject"]))
-        lines += ["🧑‍🏫 " + escape(name) for name in entry["teachers"]]
-        lines += ["🏫 " + escape(room) for room in entry["rooms"]]
+            lines.append(f"{lab_label} 0.5 gr.")
+        if entry.get("lab") == "whole":
+            subject_line = lab_label + " " + escape(entry["subject"])
+        else:
+            subject_line = escape(entry["subject"])
+        lines.append(f"<b>{subject_line}</b>" if subject_bold else subject_line)
+        lines += [escape(room) for room in entry["rooms"]]
+        lines += [escape(name) for name in entry["teachers"]]
         return "\n".join(lines)
 
-    return "\n\n".join(render(entry, index)
-                        for index, entry in enumerate(item.get("entries", [item])))
+    return "\n\n".join(render(entry)
+                        for entry in item.get("entries", [item]))
 
 
 def viewer_subgroup(subgrupa, is_even):

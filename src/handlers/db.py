@@ -67,15 +67,8 @@ def initialize_mysql_connection():
                 version = cursor.fetchone()
                 send_logs(f"Connected to MySQL version: {version[0]}", "info")
 
-            # Emoji schema changes are manual; startup only validates the column.
             with get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute("SHOW COLUMNS FROM settings LIKE 'emoji'")
-                column = cursor.fetchone()
-                if column is None:
-                    raise RuntimeError("settings.emoji is missing; manually add BOOLEAN NOT NULL DEFAULT 0, then set DEFAULT 1 before starting the bot")
-                if column[1].lower() != "tinyint(1)" or column[2] != "NO" or str(column[4]) != "1":
-                    raise RuntimeError("settings.emoji must be BOOLEAN NOT NULL DEFAULT 1; correct the schema manually before starting the bot")
                 cursor.execute("SHOW COLUMNS FROM settings LIKE 'delivery_status'")
                 column = cursor.fetchone()
                 if (column is None or column[1].lower() != "enum('unknown','delivered','blocked','deleted')"
@@ -724,40 +717,16 @@ def restore_backup(backup_path):
         send_logs(f"MySQL restore failed ({type(error).__name__})", "error")
         return False
 
-def get_user_emoji(sender_id, *, strict=False):
-    """Read the persisted preference, including changes made after reminder preparation."""
-    try:
-        with get_db_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                "SELECT s.emoji FROM settings s JOIN users u ON u.id=s.id WHERE u.SENDER=%s",
-                (sender_id,),
-            )
-            row = cursor.fetchone()
-            return bool(row[0]) if row else False
-    except Exception as error:
-        if strict:
-            raise
-        send_logs(f"Emoji preference unavailable for {sender_id}; using OFF ({type(error).__name__})", "warning")
-        return False
-
-
-def set_user_emoji(sender_id, enabled):
-    with get_db_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute(
-            "UPDATE settings s JOIN users u ON u.id=s.id SET s.emoji=%s WHERE u.SENDER=%s",
-            (int(enabled), sender_id),
-        )
-        conn.commit()
-
-
 def get_user_for_delivery(sender_id):
     """Fresh eligibility read; fail closed instead of sending from stale caches."""
     with get_db_connection() as conn:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT u.*, s.* FROM users u JOIN settings s ON s.id=u.id WHERE u.SENDER=%s",
-                       (sender_id,))
+        cursor.execute(
+            "SELECT u.*, s.noti, s.admins, s.prem, s.gamble, s.ban, s.ban_time, "
+            "s.last_interaction_at, s.lang, s.delivery_status "
+            "FROM users u JOIN settings s ON s.id=u.id WHERE u.SENDER=%s",
+            (sender_id,),
+        )
         return cursor.fetchone()
 
 
