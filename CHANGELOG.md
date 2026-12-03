@@ -5,6 +5,10 @@ All notable changes to ORAR_UTM_FCIM_BOT will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- `/settings` card with group, subgroup, language, and notification toggle.
+  Group and subgroup pickers edit the card in place and include Back.
+- `Setări ⚙️` reply button. Main keyboard is now two rows:
+  `Orar 📅` / `Setări ⚙️`, then `SIMU📚` / `Web 🌐`.
 - `/orar` time-first card: pair number and time, 🎙️/📖/🌕 icon,
   subject, then room and teacher on one line.
 - Header shows week parity after the week name or date range: `Pară` / `Impară`.
@@ -16,16 +20,25 @@ All notable changes to ORAR_UTM_FCIM_BOT will be documented in this file.
 - `Azi` opens today while a class remains, otherwise the next day with classes.
 - `⏸ pauză` gaps of an hour or more, `→ acum` for the running class, and `Liber`
   for empty days.
+- Settings card shows a holiday-mode pause banner, the reminder legend
+  (`15 min before class · tomorrow's card at 20:00`), and 🔔/🔕 notification
+  state.
+- Expired group/subgroup callbacks recover with `Setări` and `Alege grupa`
+  buttons instead of dead inline controls.
 - Tomorrow reminder uses the full card and keyboard.
 
 ### Changed
+- `/choose_gr`, `/choose_subgr`, `/language`, `/notifon`, and `/notifoff`
+  are removed. Use `/settings` or the `Setări ⚙️` reply button.
 - Course lines start with monospace `│`; detail lines start with monospace `└`.
 - Multiple rooms and teachers are separated by `/`; rooms and teachers are
   separated by `·`.
 - Missing course type defaults to 📖. Half labs use 🌕 0.5.
 - Selected day tab uses `›`; today uses `•`.
-- `/emoji` and all `settings.emoji` reads/writes are removed. Schedules and
-  reminders are icon-free. `/hours` keeps its break icons.
+- `/emoji` and all `settings.emoji` reads/writes are removed. Course tags remain
+  fixed; `/hours` keeps its break icons.
+- README screenshots now sit with their matching sections: two-row keyboard,
+  schedule card, settings card, and next-class reminder.
 - Reminders use the `/orar` card layout.
 
 ### Fixed

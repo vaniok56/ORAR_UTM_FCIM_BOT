@@ -199,15 +199,17 @@ class ScheduleHelperTests(unittest.TestCase):
         text = self.day_text([(index, raw) for index in range(1, 8)])
         self.assertLess(len(text), 4096)
 
-    def test_reply_keyboard_has_three_buttons_in_one_row(self):
+    def test_reply_keyboard_has_two_rows(self):
         for lang in ("ro", "en", "ru"):
             with self.subTest(lang=lang):
                 rows = self.functions.build_bot_kb(lang)
-                self.assertEqual([len(row) for row in rows], [3])
-                self.assertEqual(rows[0][0].text, "SIMU📚")
-                self.assertEqual(rows[0][1].button.text,
+                self.assertEqual([len(row) for row in rows], [2, 2])
+                self.assertEqual(rows[0][0].button.text,
                                  self.functions.get_text(lang, "btn_orar"))
-                self.assertEqual(rows[0][2].type.url,
+                self.assertEqual(rows[0][1].button.text,
+                                 self.functions.get_text(lang, "btn_settings"))
+                self.assertEqual(rows[1][0].text, "SIMU📚")
+                self.assertEqual(rows[1][1].type.url,
                                  "https://fcim.utm.md/procesul-de-studii/orar")
 
 
@@ -271,6 +273,7 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
                 for key in ("btn_today", "btn_tomorrow", "btn_current_week", "btn_next_week")
             },
             "build_bot_kb": self.functions.build_bot_kb,
+            "profile_carrier": self.functions.profile_carrier,
         }
         return _exec_script(body, scope)
 
@@ -424,9 +427,15 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0].args, (42, "SAMPLE · fără subgrupă · anul 1"))
         self.assertTrue(calls[0].kwargs["silent"])
+        buttons = calls[0].kwargs["buttons"]
+        self.assertEqual([len(row) for row in buttons], [2, 2])
         self.assertEqual(
-            [getattr(button, "button", button).text for button in calls[0].kwargs["buttons"][0]],
-            ["SIMU📚", "Orar 📅", "Web 🌐"],
+            [getattr(button, "button", button).text for button in buttons[0]],
+            ["Orar 📅", "Setări ⚙️"],
+        )
+        self.assertEqual(
+            [getattr(button, "button", button).text for button in buttons[1]],
+            ["SIMU📚", "Web 🌐"],
         )
 
     async def test_old_reply_label_refreshes_reply_keyboard(self):
@@ -440,9 +449,15 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls[0].args, (42, "SAMPLE · fără subgrupă · anul 1"))
         self.assertTrue(calls[0].kwargs["silent"])
         self.assertEqual(calls[1].args, (42, "BODY"))
+        buttons = calls[0].kwargs["buttons"]
+        self.assertEqual([len(row) for row in buttons], [2, 2])
         self.assertEqual(
-            [getattr(button, "button", button).text for button in calls[0].kwargs["buttons"][0]],
-            ["SIMU📚", "Orar 📅", "Web 🌐"],
+            [getattr(button, "button", button).text for button in buttons[0]],
+            ["Orar 📅", "Setări ⚙️"],
+        )
+        self.assertEqual(
+            [getattr(button, "button", button).text for button in buttons[1]],
+            ["SIMU📚", "Web 🌐"],
         )
 
     async def test_old_reply_label_error_attaches_reply_keyboard(self):
@@ -451,9 +466,15 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
         await self.scope["orar_command"](event)
         call = self.scope["client"].send_message.await_args
         self.assertEqual(call.args, (42, self.get_text("ro", "error_no_group")))
+        buttons = call.kwargs["buttons"]
+        self.assertEqual([len(row) for row in buttons], [2, 2])
         self.assertEqual(
-            [getattr(button, "button", button).text for button in call.kwargs["buttons"][0]],
-            ["SIMU📚", "Orar 📅", "Web 🌐"],
+            [getattr(button, "button", button).text for button in buttons[0]],
+            ["Orar 📅", "Setări ⚙️"],
+        )
+        self.assertEqual(
+            [getattr(button, "button", button).text for button in buttons[1]],
+            ["SIMU📚", "Web 🌐"],
         )
 
     async def test_orar_handler_has_three_distinct_error_replies(self):
@@ -566,12 +587,11 @@ class OrarScriptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["lang_code"], "")
         self.assertEqual(
             [command.command for command in kwargs["commands"]],
-            ["help", "contacts", "orar", "hours", "choose_gr", "choose_subgr",
-             "notifon", "notifoff", "donations", "version",
-             "language", "admin_help"],
+            ["help", "settings", "contacts", "orar", "hours",
+             "donations", "version", "admin_help"],
         )
         self.assertNotIn("today", [command.command for command in kwargs["commands"]])
-        self.assertEqual(kwargs["commands"][2].description, "interactive schedule")
+        self.assertEqual(kwargs["commands"][3].description, "interactive schedule")
 
         request.side_effect = RuntimeError("telegram down")
         await scope["register_bot_commands"]()

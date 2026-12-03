@@ -9,7 +9,7 @@ import os
 import re
 
 import handlers.db as db
-from functions import print_next_course, button_grid, build_bot_kb, send_logs, get_next_course_time, is_rate_limited, format_id, get_version, write_groups_to_json, get_local_schedule_versions, reminder_eligible, group_has_courses, next_course_date, week_view_days, last_course_end, week_view_text, week_view_keyboard, date_has_courses
+from functions import print_next_course, button_grid, build_bot_kb, profile_carrier, send_logs, get_next_course_time, is_rate_limited, format_id, get_version, write_groups_to_json, get_local_schedule_versions, reminder_eligible, group_has_courses, next_course_date, week_view_days, last_course_end, week_view_text, week_view_keyboard, date_has_courses
 import version_watch
 write_groups_to_json()
 from functions import format_hours
@@ -22,9 +22,8 @@ from localization import load_locales, get_text, get_user_lang, SUPPORTED_LANGS,
 load_locales()
 
 TRACKED_COMMANDS = {
-    "/start", "/language", "/help", "/version", "/contacts", "/notifon",
-    "/notifoff", "/hours", "/orar",
-    "/donations", "/choose_gr", "/choose_subgr", "/cancel_message", "/admin_help",
+    "/start", "/settings", "/help", "/version", "/contacts", "/hours", "/orar",
+    "/donations", "/cancel_message", "/admin_help",
     "/stats", "/message", "/debug_next", "/backup", "/logs",
     "/use_backup", "/cancel_restore", "/auto_migrate", "/admin", "/unadmin",
     "/list_admin", "/ban", "/unban", "/list_ban", "/update_schedule", "/contrib",
@@ -33,8 +32,8 @@ TRACKED_COMMANDS = {
 TRACKED_BUTTONS = {
     get_text(lang, key)
     for lang in SUPPORTED_LANGS
-    for key in ("btn_orar", "btn_choose_group", "btn_today", "btn_tomorrow",
-                "btn_current_week", "btn_next_week")
+    for key in ("btn_orar", "btn_settings", "btn_choose_group", "btn_today",
+                "btn_tomorrow", "btn_current_week", "btn_next_week")
 }
 TRACKED_BUTTONS.add("Orele ⏰")
 
@@ -386,23 +385,6 @@ def _orar_callback_payload(SENDER, lang, data, now=None):
     body, buttons = _orar_render(user, lang, target, now)
     return target, body, buttons
 
-#/language
-@client.on(events.NewMessage(pattern='/language'))
-async def languagee(event):
-    SENDER, lang = await _get_sender_id_and_lang(event)
-    if is_rate_limited(SENDER):
-        send_logs(f"Rate limited user: {SENDER}", 'warning')
-        return
-    
-    text = "🌐 Choose language / Alege limba / Выберите язык:"
-    lang_buttons = [
-        Button.inline(label, data=f"lang_{code}".encode())
-        for code, label in SUPPORTED_LANGS.items()
-    ]
-    button_rows = button_grid(lang_buttons, 3)
-    await client.send_message(SENDER, text, buttons=button_rows)
-    send_logs(format_id(SENDER) + " - /language", 'info')
-
 #language selection callback
 @client.on(events.CallbackQuery(pattern=lambda x: x.startswith(b"lang_")))
 async def lang_callback(event):
@@ -491,13 +473,9 @@ async def helpp(event):
     text = get_text(lang, "help_contacts") + "\n"
     text += get_text(lang, "help_orar") + "\n"
     text += get_text(lang, "help_hours") + "\n"
-    text += get_text(lang, "help_choose_group") + "\n"
-    text += get_text(lang, "help_choose_subgroup") + "\n"
-    text += get_text(lang, "help_notif_on") + "\n"
-    text += get_text(lang, "help_notif_off") + "\n"
+    text += get_text(lang, "help_settings") + "\n"
     text += get_text(lang, "help_donations") + "\n"
     text += get_text(lang, "help_version") + "\n"
-    text += get_text(lang, "help_language") + "\n"
     text += get_text(lang, "help_admin") + "\n"
     button_rows = build_bot_kb(lang)
     await client.send_message(SENDER, text, parse_mode="HTML", buttons=button_rows)
@@ -538,38 +516,6 @@ async def contactt(event):
     await client.send_message(SENDER, text, parse_mode="Markdown")
     send_logs(f"{format_id(SENDER)} - /contacts", 'info')
 
-#/notifon
-@client.on(events.NewMessage(pattern='/notifon'))
-async def notifonn(event):
-    SENDER, lang = await _get_sender_id_and_lang(event)
-    if is_rate_limited(SENDER):
-        send_logs(f"Rate limited user: {SENDER}", 'warning')
-        return
-    await client(functions.messages.SetTypingRequest(
-            peer=SENDER,
-            action=types.SendMessageTypingAction()
-        ))
-    text = get_text(lang, "notif_on")
-    await client.send_message(SENDER, text, parse_mode="Markdown")
-    db.update_user_field(format_id(SENDER), 'noti', 1)
-    send_logs(format_id(SENDER) + " - /notifon", 'info')
-
-#/notifoff
-@client.on(events.NewMessage(pattern='/notifoff'))
-async def notifofff(event):
-    SENDER, lang = await _get_sender_id_and_lang(event)
-    if is_rate_limited(SENDER):
-        send_logs(f"Rate limited user: {SENDER}", 'warning')
-        return
-    await client(functions.messages.SetTypingRequest(
-            peer=SENDER,
-            action=types.SendMessageTypingAction()
-        ))
-    text = get_text(lang, "notif_off")
-    await client.send_message(SENDER, text, parse_mode="Markdown")
-    db.update_user_field(format_id(SENDER), 'noti', 0)
-    send_logs(format_id(SENDER) + " - /notifoff", 'info')
-
 #/hours
 @client.on(events.NewMessage(pattern='/hours|Orele ⏰')) 
 async def oree(event):
@@ -602,24 +548,7 @@ async def orar_command(event):
     try:
         _, body, buttons = _orar_payload(SENDER, lang)
         user = _orar_user(SENDER)
-        subgroup = user.get("subgrupa") or 0
-        try:
-            subgroup = int(subgroup)
-        except (ValueError, TypeError):
-            subgroup = 0
-        subgroup_text = (
-            get_text(lang, "orar_subgroup", number=subgroup)
-            if subgroup in (1, 2) else get_text(lang, "orar_no_subgroup")
-        )
-        parts = [str(user.get("group_n")), subgroup_text]
-        year = user.get("year_s")
-        if year:
-            try:
-                year = int(year)
-            except (ValueError, TypeError):
-                pass
-            parts.append(get_text(lang, "orar_year", year=year))
-        carrier = " · ".join(parts)
+        carrier = profile_carrier(user, lang)
         await client.send_message(
             SENDER, carrier, silent=True,
             **({"buttons": reply_keyboard} if reply_keyboard else {}),
@@ -932,16 +861,12 @@ async def backup_database():
 
 BOT_COMMANDS = [
     types.BotCommand("help", "help"),
+    types.BotCommand("settings", "group, subgroup, language, notifications"),
     types.BotCommand("contacts", "contacts"),
     types.BotCommand("orar", "interactive schedule"),
     types.BotCommand("hours", "class hours"),
-    types.BotCommand("choose_gr", "choose group"),
-    types.BotCommand("choose_subgr", "choose subgroup"),
-    types.BotCommand("notifon", "enable reminders"),
-    types.BotCommand("notifoff", "disable reminders"),
     types.BotCommand("donations", "donations"),
     types.BotCommand("version", "version"),
-    types.BotCommand("language", "change language"),
     types.BotCommand("admin_help", "admin commands"),
 ]
 

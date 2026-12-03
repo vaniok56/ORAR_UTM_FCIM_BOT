@@ -258,11 +258,42 @@ def simu_button():
     return types.KeyboardButton("SIMU📚", types.ButtonTypeSimpleWebView("https://simu.utm.md/students/"))
 
 def build_bot_kb(lang):
-    return [[
-        simu_button(),
-        Button.text(get_text(lang, "btn_orar"), resize=True),
-        types.KeyboardButton(get_text(lang, 'btn_web'), types.ButtonTypeSimpleWebView("https://fcim.utm.md/procesul-de-studii/orar")),
-    ]]
+    return [
+        [
+            Button.text(get_text(lang, "btn_orar"), resize=True),
+            Button.text(get_text(lang, "btn_settings"), resize=True),
+        ],
+        [
+            simu_button(),
+            types.KeyboardButton(get_text(lang, 'btn_web'), types.ButtonTypeSimpleWebView("https://fcim.utm.md/procesul-de-studii/orar")),
+        ],
+    ]
+
+
+def profile_carrier(user, lang=DEFAULT_LANG):
+    user = user or {}
+    group = user.get("group_n")
+    if not group or group == "none":
+        return get_text(lang, "settings_no_group")
+
+    try:
+        subgroup = int(user.get("subgrupa") or 0)
+    except (TypeError, ValueError):
+        subgroup = 0
+    subgroup_text = (
+        get_text(lang, "orar_subgroup", number=subgroup)
+        if subgroup in (1, 2) else get_text(lang, "orar_no_subgroup")
+    )
+    parts = [str(group), subgroup_text]
+
+    year = user.get("year_s")
+    if year:
+        try:
+            year = int(year)
+        except (TypeError, ValueError):
+            pass
+        parts.append(get_text(lang, "orar_year", year=year))
+    return " · ".join(parts)
 
 def button_grid(buttons, butoane_rand):
     grid = []

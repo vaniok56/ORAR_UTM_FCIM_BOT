@@ -188,11 +188,12 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
         exec(compile(ast.Module(body=nodes, type_ignores=[]), 'src/script.py', 'exec'), scope)
         for lang, label in {'ro': 'Web 🌐', 'ru': 'Web 🌐', 'en': 'Web 🌐'}.items():
             rows = scope['build_bot_kb'](lang)
-            self.assertEqual([len(row) for row in rows], [3])
-            self.assertEqual(rows[0][0].text, 'SIMU📚')
-            self.assertEqual(rows[0][1].button.text, get_text(lang, 'btn_orar'))
-            self.assertEqual(rows[0][2].text, label)
-            self.assertEqual(rows[0][2].type.url, 'https://fcim.utm.md/procesul-de-studii/orar')
+            self.assertEqual([len(row) for row in rows], [2, 2])
+            self.assertEqual(rows[0][0].button.text, get_text(lang, 'btn_orar'))
+            self.assertEqual(rows[0][1].button.text, get_text(lang, 'btn_settings'))
+            self.assertEqual(rows[1][0].text, 'SIMU📚')
+            self.assertEqual(rows[1][1].text, label)
+            self.assertEqual(rows[1][1].type.url, 'https://fcim.utm.md/procesul-de-studii/orar')
         await self.poll(20)
         await scope['versionn'](SimpleNamespace())
         kwargs = client.send_message.call_args.kwargs
@@ -217,18 +218,19 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
         event = SimpleNamespace(sender_id=42, message_id=1, data=b'group_pick_1', answer=AsyncMock())
         with patch.object(group, '_get_sender_id_and_lang', new=AsyncMock()) as sender, \
                 patch.object(group, 'is_rate_limited', return_value=False), \
-                patch.object(group.db, 'update_user_field'), patch.dict(group.temp_selection, clear=True):
+                patch.object(group.db, 'update_user_field'), \
+                patch.dict(group.temp_selection, clear=True):
             for lang in ('ro', 'ru', 'en'):
                 sender.return_value = (42, lang)
                 group.temp_selection[42] = dict(message_id=1, phase='group', speciality='TI', year='1')
                 client.reset_mock()
                 await handlers['group_callback'](event)
                 buttons = client.send_message.call_args_list[0].kwargs['buttons']
-                self.assertEqual([len(row) for row in buttons], [3])
-                self.assertEqual(buttons[0][0].text, 'SIMU📚')
-                self.assertEqual([buttons[0][0].text, buttons[0][1].button.text, buttons[0][2].text], [
-                    'SIMU📚', get_text(lang, 'btn_orar'), get_text(lang, 'btn_web')])
-                self.assertEqual(buttons[0][2].type.url, 'https://fcim.utm.md/procesul-de-studii/orar')
+                self.assertEqual([len(row) for row in buttons], [2, 2])
+                self.assertEqual(buttons[0][0].button.text, get_text(lang, 'btn_orar'))
+                self.assertEqual(buttons[0][1].button.text, get_text(lang, 'btn_settings'))
+                self.assertEqual(buttons[1][0].text, 'SIMU📚')
+                self.assertEqual(buttons[1][1].type.url, 'https://fcim.utm.md/procesul-de-studii/orar')
 
     async def test_outage_threshold_suppression_and_recovery(self):
         await self.poll(20)

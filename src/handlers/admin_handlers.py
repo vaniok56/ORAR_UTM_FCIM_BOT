@@ -617,7 +617,7 @@ def register_admin_handlers(client, admins1, admins2, specialties, group_list):
                 send_logs("Sending to TI-241", 'info')
             elif to_who == 3:
                 all_users = db.get_all_users_with('noti', '1')
-                send_logs("Sending to notifon users", 'info')
+                send_logs("Sending to notification-enabled users", 'info')
             elif to_who == 4:
                 all_users = db.get_all_users_with('SENDER', 'U'+str(useridd))
                 send_logs("Sending to " + 'U'+str(useridd), 'info')

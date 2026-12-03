@@ -27,20 +27,21 @@ Use these buttons to instantly access different parts of your schedule:
 
 <img src="imgs/orar-main-keyboard.png" alt="Main keyboard" width="450">
 
-- **SIMU📚** - Quick access to the student portal.
 - **Orar 📅** - Open the interactive schedule with day tabs, `«`/`»` week navigation, and `Azi`.
+- **Setări ⚙️** - Change group, subgroup, language, or notifications.
+- **SIMU📚** - Quick access to the student portal.
 - **Web 🌐** - Open the web schedule.
 
 ### 🔔 Notifications
 
-Enable notifications at the start or use the `/notifon` command to receive:
+Enable notifications at the start or from `/settings` to receive:
 
 - **Next class alert**: A notification around 15 minutes before your next class (according to your subgroup, if you chose one), showing:
   - Pair number and time
   - 🎙️/📖/🌕 icon and class name
   - Cabinet and professor
 
-<img src="imgs/next_course.png" alt="class" width="350">
+<img src="imgs/next_course.png" alt="Next-class reminder" width="350">
 
 - **Next day alert**: Around 20:00, the bot sends the following day's full card with the same day/week buttons. A fresh late start is skipped, and a restart after 20:00 sends nothing. A process that is already running still sends if it reaches the send point.
 
@@ -49,7 +50,7 @@ the bot estimates its duration from the prepared recipient count and begins half
 that estimate early. Class batches follow class order. Arrivals vary, and if the
 calculated start has passed when preparation finishes or the bot starts, that
 class batch is skipped. A fresh late tomorrow start is skipped instead. Both alert types
-respect `/notifon` and `/notifoff`, and administrators can pause them with Holiday
+respect the notification toggle in `/settings`, and administrators can pause them with Holiday
 Mode. Recipients are snapshotted before waiting and checked again before sending;
 new opt-ins after the snapshot may miss that batch. Language is read again when
 each reminder is ready to send, including after a flood wait.
@@ -66,15 +67,14 @@ delays can reduce actual throughput. Changing these constants requires a restart
 
 ### Getting Started
 1. Start the bot by sending `/start`
-2. Select your group using `/choose_gr`
-3. Optionally select subgroup with `/choose_subgr`
-4. Enable notifications with `/notifon`
-5. Optionally switch language with `/language`
+2. Choose your group with the `Alege grupa 🎓` reply button
+3. Open `/settings` to change group, subgroup, language, or notifications
 
 ### Common Commands
 
 #### General Commands
 - `/start` - Initialize the bot and choose notifications
+- `/settings` - Change group, subgroup, language, and notifications
 - `/help` - Display available commands
 - `/contacts` - Get developer contact info
 - `/version` - Compare local/published schedule versions and show repository version/date information
@@ -84,17 +84,19 @@ delays can reduce actual throughput. Changing these constants requires a restart
 - `/orar` - Interactive schedule with day tabs, `«`/`»` week navigation, `Azi`, and week parity (`Pară`/`Impară`). A static profile carrier (`group · subgroup · year`) carries the reply keyboard; the card below updates.
 - `/hours` - Schedule of hours (class periods + breaks, with break icons)
 
+<img src="imgs/orar-schedule-card.png" alt="Orar schedule card" width="450">
+
 The old `/today`, `/tomorrow`, `/curr_week`, and `/next_week` commands are
 removed. Old reply-keyboard labels still open `/orar`.
 
-<img src="imgs/orar-schedule-card.png" alt="Orar schedule" width="450">
-
 #### Settings Commands
-- `/language` - Choose Romanian, Russian, or English
-- `/choose_gr` - Select your group
-- `/choose_subgr` - Select your subgroup
-- `/notifon` - Turn on notifications
-- `/notifoff` - Turn off notifications
+- `/settings` - Group, subgroup, language, and notification toggle
+
+<img src="imgs/orar-settings-card.png" alt="Settings card" width="450">
+
+The old `/choose_gr`, `/choose_subgr`, `/language`, `/notifon`, and
+`/notifoff` commands were replaced by `/settings`. The `Alege grupa 🎓`
+reply button still starts group selection during onboarding.
 
 #### Admin Commands
 - `/admin_help` - Display admin commands
